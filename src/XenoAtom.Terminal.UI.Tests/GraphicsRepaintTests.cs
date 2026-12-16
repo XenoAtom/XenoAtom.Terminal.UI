@@ -5,7 +5,6 @@
 using XenoAtom.Ansi;
 using XenoAtom.Terminal.Backends;
 using XenoAtom.Terminal.UI.Controls;
-using XenoAtom.Terminal.UI.Design;
 using XenoAtom.Terminal.UI.Geometry;
 using XenoAtom.Terminal.UI.Hosting;
 using XenoAtom.Terminal.UI.Rendering;
@@ -17,12 +16,14 @@ namespace XenoAtom.Terminal.UI.Tests;
 public sealed class GraphicsRepaintTests
 {
     [TestMethod]
-    public void FullscreenGraphics_CanRepairUnchangedTextBeforeTheDiff()
+    [DataRow("QQQQ", 0, "Q")]
+    [DataRow("界QQ", 1, "界")]
+    public void FullscreenGraphics_CanRepairUnchangedTextBeforeTheDiff(string text, int damagedColumn, string expected)
     {
         using var output = new StringWriter();
         using var terminal = new TerminalInstance(new VirtualTerminalBackend(output, TextWriter.Null, new TerminalSize(100, 26)));
-        using var presenter = new RepairPresenter();
-        var app = new TerminalApp(new TextBlock("QQQQ"), terminal, new TerminalAppOptions
+        using var presenter = new RepairPresenter(damagedColumn);
+        var app = new TerminalApp(new TextBlock(text), terminal, new TerminalAppOptions
         {
             HostKind = TerminalHostKind.Fullscreen,
             GraphicsPresenter = presenter
@@ -38,11 +39,11 @@ public sealed class GraphicsRepaintTests
 
         Assert.IsTrue(presenter.Invalidated);
         Assert.IsFalse(presenter.InvalidatedDuringOutput);
-        Assert.Contains("Q", output.ToString());
+        Assert.Contains(expected, output.ToString());
         Assert.DoesNotContain("\x1b[2J", output.ToString());
     }
 
-    private sealed class RepairPresenter : IBufferedTerminalGraphicsPresenter
+    private sealed class RepairPresenter(int damagedColumn) : IBufferedTerminalGraphicsPresenter
     {
         public bool Repair { get; set; }
         public bool Invalidated { get; private set; }
@@ -55,7 +56,7 @@ public sealed class GraphicsRepaintTests
             {
                 return false;
             }
-            Invalidated = context.InvalidateText(new Rectangle(0, 0, 1, 1));
+            Invalidated = context.InvalidateText(new Rectangle(damagedColumn, 0, 1, 1));
             return true;
         }
 
