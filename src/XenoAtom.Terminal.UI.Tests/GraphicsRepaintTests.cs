@@ -43,9 +43,34 @@ public sealed class GraphicsRepaintTests
         Assert.DoesNotContain("\x1b[2J", output.ToString());
     }
 
+    [TestMethod]
+    public void FullscreenGraphics_RepairsDisjointFootprintsInOneRow()
+    {
+        using var output = new StringWriter();
+        using var terminal = new TerminalInstance(new VirtualTerminalBackend(output, TextWriter.Null, new TerminalSize(40, 10)));
+        using var presenter = new RepairPresenter(0) { SecondColumn = 4 };
+        var app = new TerminalApp(new TextBlock("A---Z"), terminal, new TerminalAppOptions
+        {
+            HostKind = TerminalHostKind.Fullscreen,
+            GraphicsPresenter = presenter
+        });
+        using var driver = new TerminalAppDriver(app);
+        driver.Start();
+        driver.Tick();
+
+        output.GetStringBuilder().Clear();
+        presenter.Repair = true;
+        app.RequestGraphicsRender();
+        driver.Tick();
+
+        Assert.Contains("A---Z", output.ToString());
+        Assert.DoesNotContain("\x1b[2J", output.ToString());
+    }
+
     private sealed class RepairPresenter(int damagedColumn) : IBufferedTerminalGraphicsPresenter
     {
         public bool Repair { get; set; }
+        public int? SecondColumn { get; init; }
         public bool Invalidated { get; private set; }
         public bool InvalidatedDuringOutput { get; private set; }
         public TerminalGraphicsCapabilities Capabilities { get; } = new();
@@ -57,6 +82,10 @@ public sealed class GraphicsRepaintTests
                 return false;
             }
             Invalidated = context.InvalidateText(new Rectangle(damagedColumn, 0, 1, 1));
+            if (SecondColumn is { } second)
+            {
+                context.InvalidateText(new Rectangle(second, 0, 1, 1));
+            }
             return true;
         }
 

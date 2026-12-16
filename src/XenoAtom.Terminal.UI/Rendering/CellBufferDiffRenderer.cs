@@ -41,6 +41,9 @@ public sealed class CellBufferDiffRenderer : IDisposable
         _lastCursorY = 0;
     }
 
+    private TerminalCapabilities? _terminalCapabilities;
+    private AnsiCapabilities? _ansiCapabilities;
+
     internal bool WillClear(int width, int height) =>
         _lastScalars is null || _lastWidth != width || _lastHeight != height;
 
@@ -99,7 +102,7 @@ public sealed class CellBufferDiffRenderer : IDisposable
         var width = Math.Max(1, buffer.Width);
         var height = Math.Max(1, buffer.Height);
 
-        var forceFull = _lastScalars is null || _lastWidth != width || _lastHeight != height;
+        var forceFull = WillClear(width, height);
         EnsureLastBuffers(width, height);
 
         var cursorChanged = wantsCursor != _lastCursorVisible;
@@ -108,10 +111,15 @@ public sealed class CellBufferDiffRenderer : IDisposable
             cursorChanged = true;
         }
 
-        var caps = AnsiCapabilitiesFactory.Create(terminal.Capabilities);
+        var capabilities = terminal.Capabilities;
+        if (_ansiCapabilities is null || !ReferenceEquals(_terminalCapabilities, capabilities))
+        {
+            _ansiCapabilities = AnsiCapabilitiesFactory.Create(capabilities);
+            _terminalCapabilities = capabilities;
+        }
 
         _builder.Clear();
-        var writer = new AnsiWriter(_builder, caps);
+        var writer = new AnsiWriter(_builder, _ansiCapabilities);
 
         var currentStyle = AnsiStyle.Default;
 
