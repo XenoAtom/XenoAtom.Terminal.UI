@@ -2,14 +2,8 @@
 // Licensed under the BSD-Clause 2 license.
 // See license.txt file in the project root for full license information.
 
-using XenoAtom.Ansi;
-using XenoAtom.Terminal.Backends;
 using XenoAtom.Terminal.UI.Controls;
 using XenoAtom.Terminal.UI.Design;
-using XenoAtom.Terminal.UI.Geometry;
-using XenoAtom.Terminal.UI.Hosting;
-using XenoAtom.Terminal.UI.Rendering;
-using XenoAtom.Terminal.UI.Testing;
 
 namespace XenoAtom.Terminal.UI.Tests;
 
@@ -38,5 +32,23 @@ public sealed class DesignerCatalogTests
         Assert.AreEqual("Children", stack.ChildSlot);
         stack.AttachChild!(parent, visual);
         Assert.AreSame(visual, parent.Children.Single());
+    }
+
+    [TestMethod]
+    public void DesignerCatalog_NamedSlotCanReplaceAndClearChild()
+    {
+        var descriptor = DesignerControlCatalog.Find(typeof(DockLayout));
+        Assert.IsNotNull(descriptor);
+        var bottom = descriptor.NamedSlots.Single(slot => slot.Name == nameof(DockLayout.Bottom));
+        var parent = new DockLayout();
+        var first = new TextBlock("first");
+        var second = new TextBlock("second");
+
+        bottom.SetChild(parent, first);
+        Assert.AreSame(first, parent.Bottom);
+        bottom.SetChild(parent, second);
+        Assert.AreSame(second, parent.Bottom);
+        bottom.SetChild(parent, null);
+        Assert.IsNull(parent.Bottom);
     }
 }
