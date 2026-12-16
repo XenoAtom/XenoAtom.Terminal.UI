@@ -41,6 +41,79 @@ public sealed class TerminalAppDriverTests
     }
 
     [TestMethod]
+    public void Screen_CopyRow_PreservesUnicodeWidthAndStyle()
+    {
+        using var terminal = CreateTerminal(24, 4);
+        var app = CreateApp(new Markup("[bold red]A界e\u0301👩‍💻[/]"), terminal);
+        using var driver = new TerminalAppDriver(app);
+        driver.Start();
+        driver.Tick();
+
+        var screen = driver.Screen;
+        var row = new TerminalGlyphCell[screen.Width + 1];
+        screen.CopyRow(0, row);
+        Assert.AreEqual((int)'A', row[0].Rune.Value);
+        Assert.AreEqual(2, row[1].Width);
+        Assert.AreEqual(0, row[2].Width);
+        Assert.AreEqual("e\u0301", row[3].Grapheme);
+        Assert.AreEqual("👩‍💻", row[4].Grapheme);
+        Assert.AreEqual(default, row[^1]);
+        for (var x = 0; x < screen.Width; x++)
+        {
+            Assert.AreEqual(screen[x, 0].Text, row[x].Grapheme ?? row[x].Rune.ToString());
+            Assert.AreEqual(screen[x, 0].Style, row[x].Style);
+        }
+        Assert.ThrowsExactly<ArgumentException>(() => screen.CopyRow(0, row.AsSpan(0, 1)));
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => screen.CopyRow(-1, row));
+    }
+
+    [TestMethod]
+    public void Screen_CopyRow_DoesNotAllocateAfterWarmup()
+    {
+        using var terminal = CreateTerminal(160, 50);
+        var content = new VStack([.. Enumerable.Range(0, 50).Select(_ => new TextBlock(new string('A', 160)))]);
+        using var driver = new TerminalAppDriver(CreateApp(content, terminal));
+        driver.Start();
+        driver.Tick();
+        var screen = driver.Screen;
+        var row = new TerminalGlyphCell[160];
+        for (var index = 0; index < 100; index++)
+        {
+            screen.CopyRow(0, row);
+        }
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var frame = 0; frame < 100; frame++)
+        {
+            for (var y = 0; y < 50; y++)
+            {
+                screen.CopyRow(y, row);
+            }
+        }
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.AreEqual(0L, allocated);
+        Assert.AreEqual((int)'A', row[0].Rune.Value);
+    }
+
+    [TestMethod]
+    public void Screen_FrameVersion_ChangesAfterResize()
+    {
+        using var terminal = CreateTerminal(20, 5);
+        var app = CreateApp(new TextBlock("Hello"), terminal);
+        using var driver = new TerminalAppDriver(app);
+        driver.Start();
+        driver.Tick();
+
+        var version = driver.Screen.FrameVersion;
+        driver.Resize(30, 7);
+
+        Assert.AreNotEqual(version, driver.Screen.FrameVersion);
+        Assert.AreEqual(30, driver.Screen.Width);
+        Assert.AreEqual(7, driver.Screen.Height);
+    }
+
+    [TestMethod]
     public void Screen_BeforeTheFirstFrame_Throws()
     {
         using var terminal = CreateTerminal(20, 5);
