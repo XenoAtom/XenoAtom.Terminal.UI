@@ -131,6 +131,56 @@ public sealed class TerminalScreen
         return _app.LastRenderBuffer is null ? "<no frame rendered>" : GetText();
     }
 
+    /// <summary>
+    /// Gets the app's render pass index. It can advance when the rendered cells are identical.
+    /// </summary>
+    public int FrameVersion
+    {
+        get
+        {
+            GetBuffer();
+            return _app.RenderFrameIndex;
+        }
+    }
+
+    /// <summary>
+    /// Copies a row into caller-owned storage without creating strings for individual Unicode scalars.
+    /// </summary>
+    /// <param name="y">The zero-based row.</param>
+    /// <param name="destination">Storage for at least Width cells. Extra elements are left untouched.</param>
+    public void CopyRow(int y, Span<TerminalGlyphCell> destination)
+    {
+        var buffer = GetBuffer();
+        ArgumentOutOfRangeException.ThrowIfNegative(y);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(y, buffer.Height);
+        if (destination.Length < buffer.Width)
+        {
+            throw new ArgumentException("The destination must hold the full row.", nameof(destination));
+        }
+
+        int start = y * buffer.Width;
+        var scalars = buffer.UnsafeScalars.Slice(start, buffer.Width);
+        var styles = buffer.UnsafeCells.Slice(start, buffer.Width);
+        for (int x = 0; x < buffer.Width; x++)
+        {
+            var style = styles[x];
+            int scalar = scalars[x];
+            if (style.IsContinuation)
+            {
+                destination[x] = new TerminalGlyphCell(new Rune(' '), null, style.WithoutContinuation(), 0);
+            }
+            else if (scalar < 0 && buffer.TryGetTextElement(scalar, out var grapheme, out int width))
+            {
+                destination[x] = new TerminalGlyphCell(default, grapheme, style, width);
+            }
+            else
+            {
+                int widthInCells = x + 1 < styles.Length && styles[x + 1].IsContinuation ? 2 : 1;
+                destination[x] = new TerminalGlyphCell(new Rune(scalar > 0 ? scalar : ' '), null, style, widthInCells);
+            }
+        }
+    }
+
     private static void AppendLine(CellBuffer buffer, int y, StringBuilder builder)
     {
         var scalars = buffer.UnsafeScalars;
@@ -169,3 +219,8 @@ public sealed class TerminalScreen
         return _app.LastRenderBuffer ?? throw new InvalidOperationException("No frame has been rendered yet. Call Tick() or Render() on the driver first.");
     }
 }
+
+/// <summary>
+/// A rendered cell. Grapheme contains the stored text element when present. A width of zero marks a continuation cell.
+/// </summary>
+public readonly record struct TerminalGlyphCell(Rune Rune, string? Grapheme, Style Style, int Width);

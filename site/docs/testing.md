@@ -104,6 +104,13 @@ var hasForeground = cell.Style.TryGetForeground(out var foreground);
 var isContinuation = cell.IsWideContinuation; // second cell of a two-cell glyph
 ```
 
+For live rendering, reuse a `TerminalGlyphCell[]` and call `screen.CopyRow(y, row)`.
+Single Unicode scalars remain `Rune` values, including supplementary-plane characters.
+A stored grapheme reuses its existing string. A width of zero marks the continuation of a
+wide glyph. The destination must be at least as wide as the screen. Read `FrameVersion`
+to skip capture when there has been no new render pass. It can change even when cells
+are identical. Read cursor state separately from the focused visual's `ICursorProvider`.
+
 A glyph two cells wide (emoji and other wide runes) occupies two cells; `GetLine` and `GetText` include its text once, and a grapheme can be several UTF-16 characters, so a line's length is not its number of cells: use the indexer when the exact column matters.
 
 The screen holds the text and style of each cell only: the cursor and the debug overlay are not part of it, and hyperlinks are not exposed. In inline mode (`TerminalHostKind.Inline`) it covers the app's live region, not the whole terminal.
