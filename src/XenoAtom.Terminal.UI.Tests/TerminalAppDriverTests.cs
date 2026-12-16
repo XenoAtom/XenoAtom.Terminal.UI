@@ -77,23 +77,51 @@ public sealed class TerminalAppDriverTests
         driver.Tick();
         var screen = driver.Screen;
         var row = new TerminalGlyphCell[160];
-        for (var index = 0; index < 100; index++)
-        {
-            screen.CopyRow(0, row);
-        }
+        Scan(screen, row);
+        Scan(screen, row);
 
         var before = GC.GetAllocatedBytesForCurrentThread();
-        for (var frame = 0; frame < 100; frame++)
-        {
-            for (var y = 0; y < 50; y++)
-            {
-                screen.CopyRow(y, row);
-            }
-        }
+        Scan(screen, row);
         var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
 
         Assert.AreEqual(0L, allocated);
         Assert.AreEqual((int)'A', row[0].Rune.Value);
+
+        static void Scan(TerminalScreen screen, TerminalGlyphCell[] row)
+        {
+            for (var frame = 0; frame < 100; frame++)
+            {
+                for (var y = 0; y < 50; y++)
+                {
+                    screen.CopyRow(y, row);
+                }
+            }
+        }
+    }
+
+    [TestMethod]
+    public void Screen_FrameVersion_AdvancesWhenOnlyTheCaretMoves()
+    {
+        using var terminal = CreateTerminal(20, 5);
+        var textBox = new TextBox("Hello") { CaretIndex = 0 };
+        var app = CreateApp(textBox, terminal);
+        using var driver = new TerminalAppDriver(app);
+        driver.Start();
+        driver.Tick();
+
+        var cursor = (ICursorProvider)textBox;
+        Assert.IsTrue(cursor.TryGetCursorCell(out var beforeX, out var beforeY));
+        var beforeFrame = driver.Screen.FrameVersion;
+        var beforeText = driver.Screen.GetText();
+
+        textBox.CaretIndex = 1;
+        driver.Tick();
+
+        Assert.IsTrue(cursor.TryGetCursorCell(out var afterX, out var afterY));
+        Assert.AreEqual(beforeX + 1, afterX);
+        Assert.AreEqual(beforeY, afterY);
+        Assert.AreEqual(beforeText, driver.Screen.GetText());
+        Assert.IsGreaterThan(beforeFrame, driver.Screen.FrameVersion);
     }
 
     [TestMethod]
