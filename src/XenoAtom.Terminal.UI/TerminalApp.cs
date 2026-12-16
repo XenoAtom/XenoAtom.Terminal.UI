@@ -61,6 +61,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
     private int? _inlineLiveRegionTopRow;
     private bool _debugOverlayVisible;
     private bool _frameDiagnosticsEnabled;
+    private TerminalFrameDiagnostics _completedFrameDiagnostics;
     private DebugOverlayMetrics? _debugOverlayMetrics;
     private int _renderFrameIndex;
     private Task? _runTask;
@@ -190,16 +191,16 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
         RequestRender();
     }
 
-    /// <summary>Returns the active diagnostics counters and the visible overlay bounds.</summary>
+    /// <summary>Returns the last completed frame's counters and overlay bounds.</summary>
     public TerminalFrameDiagnostics GetFrameDiagnostics()
     {
         VerifyAccess();
-        var metrics = _debugOverlayMetrics;
-        if (metrics is null)
-        {
-            return default;
-        }
-        return new TerminalFrameDiagnostics(
+        return _completedFrameDiagnostics;
+    }
+
+    private void PublishFrameDiagnostics(DebugOverlayMetrics metrics)
+    {
+        _completedFrameDiagnostics = new TerminalFrameDiagnostics(
             metrics.Fps, metrics.FrameIndex, metrics.LastRenderMeasureTicks, metrics.LastRenderArrangeTicks,
             metrics.LastRenderTreeTicks, metrics.LastRenderHostTicks, metrics.DiffCellsTouched,
             metrics.DiffOutputChars, metrics.MeasureCacheHits, metrics.ArrangeCacheHits, metrics.RenderClipSkips,
@@ -211,6 +212,10 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
         _debugOverlayMetrics = _debugOverlayVisible || _frameDiagnosticsEnabled
             ? _debugOverlayMetrics ?? new DebugOverlayMetrics()
             : null;
+        if (_debugOverlayMetrics is null)
+        {
+            _completedFrameDiagnostics = default;
+        }
         _fullscreenHost?.SetMetricsSink(_debugOverlayMetrics);
         _inlineHost?.SetMetricsSink(_debugOverlayMetrics);
     }
@@ -2080,6 +2085,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
                     }
                     metrics.RenderHostTicks = Math.Max(0, Stopwatch.GetTimestamp() - t0);
                     metrics.EndRenderFrame(renderStartTimestamp, Stopwatch.GetTimestamp());
+                    PublishFrameDiagnostics(metrics);
                 }
                 else
                 {
@@ -2175,6 +2181,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
                     }
                     metrics.RenderHostTicks = Math.Max(0, Stopwatch.GetTimestamp() - t0);
                     metrics.EndRenderFrame(renderStartTimestamp, Stopwatch.GetTimestamp());
+                    PublishFrameDiagnostics(metrics);
                 }
                 else
                 {

@@ -165,18 +165,18 @@ public sealed class TerminalScreen
         {
             var style = styles[x];
             int scalar = scalars[x];
+            var occupiedWidth = x + 1 < styles.Length && styles[x + 1].IsContinuation ? 2 : 1;
             if (style.IsContinuation)
             {
                 destination[x] = new TerminalGlyphCell(new Rune(' '), null, style.WithoutContinuation(), 0);
             }
-            else if (scalar < 0 && buffer.TryGetTextElement(scalar, out var grapheme, out int width))
+            else if (scalar < 0 && buffer.TryGetTextElement(scalar, out var grapheme, out _))
             {
-                destination[x] = new TerminalGlyphCell(default, grapheme, style, width);
+                destination[x] = new TerminalGlyphCell(default, grapheme, style, occupiedWidth);
             }
             else
             {
-                int widthInCells = x + 1 < styles.Length && styles[x + 1].IsContinuation ? 2 : 1;
-                destination[x] = new TerminalGlyphCell(new Rune(scalar > 0 ? scalar : ' '), null, style, widthInCells);
+                destination[x] = new TerminalGlyphCell(new Rune(scalar > 0 ? scalar : ' '), null, style, occupiedWidth);
             }
         }
     }
@@ -221,6 +221,6 @@ public sealed class TerminalScreen
 }
 
 /// <summary>
-/// A rendered cell. Grapheme contains the stored text element when present. A width of zero marks a continuation cell.
+/// A rendered cell. Grapheme contains the stored text element when present. Width counts occupied cells after clipping. Zero marks a continuation cell.
 /// </summary>
 public readonly record struct TerminalGlyphCell(Rune Rune, string? Grapheme, Style Style, int Width);

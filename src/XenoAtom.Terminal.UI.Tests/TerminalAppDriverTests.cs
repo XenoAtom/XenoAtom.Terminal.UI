@@ -17,6 +17,38 @@ namespace XenoAtom.Terminal.UI.Tests;
 [TestClass]
 public sealed class TerminalAppDriverTests
 {
+    [TestMethod]
+    public void Screen_CopyRowReportsOccupiedWidthForClippedWideCells()
+    {
+        using var terminal = CreateTerminal(10, 4);
+        var app = CreateApp(new ClippedWideCells(), terminal);
+        using var driver = new TerminalAppDriver(app);
+        driver.Start();
+        driver.Tick();
+
+        var row = new TerminalGlyphCell[driver.Screen.Width];
+        driver.Screen.CopyRow(0, row);
+        Assert.AreEqual("界", row[0].Rune.ToString());
+        Assert.AreEqual(1, row[0].Width);
+        driver.Screen.CopyRow(1, row);
+        Assert.AreEqual("👩‍💻", row[0].Grapheme);
+        Assert.AreEqual(1, row[0].Width);
+    }
+
+    private sealed class ClippedWideCells : Visual
+    {
+        protected override SizeHints MeasureCore(in LayoutConstraints constraints) =>
+            SizeHints.Fixed(constraints.Clamp(new Size(10, 4)));
+
+        protected override void RenderOverride(Rendering.CellBuffer buffer)
+        {
+            buffer.PushClip(new Rectangle(0, 0, 1, 2));
+            buffer.SetCell(0, 0, new System.Text.Rune(0x754C), default);
+            buffer.WriteText(0, 1, "👩‍💻", default);
+            buffer.PopClip();
+        }
+    }
+
     // Running-mode tests end on this cap if a regression keeps the loop from calling back or returning.
     private static readonly TimeSpan RunCap = TimeSpan.FromSeconds(30);
 

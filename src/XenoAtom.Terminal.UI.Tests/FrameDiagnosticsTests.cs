@@ -16,6 +16,38 @@ namespace XenoAtom.Terminal.UI.Tests;
 public sealed class FrameDiagnosticsTests
 {
     [TestMethod]
+    public void FrameDiagnostics_RenderCallbackSeesLastCompletedFrame()
+    {
+        using var terminal = new TerminalInstance(new VirtualTerminalBackend(TextWriter.Null, TextWriter.Null, new TerminalSize(40, 10)));
+        var visual = new Sampler();
+        var app = new TerminalApp(visual, terminal, new TerminalAppOptions { HostKind = TerminalHostKind.Fullscreen });
+        using var driver = new TerminalAppDriver(app);
+        driver.Start();
+        app.SetFrameDiagnosticsEnabled(true);
+        driver.Tick();
+
+        var completed = app.GetFrameDiagnostics();
+        app.RequestFullRender();
+        driver.Tick();
+
+        Assert.AreEqual(completed, visual.Observed);
+        Assert.IsGreaterThan(completed.Frame, app.GetFrameDiagnostics().Frame);
+    }
+
+    private sealed class Sampler : Visual
+    {
+        internal TerminalFrameDiagnostics Observed { get; private set; }
+
+        protected override Layout.SizeHints MeasureCore(in Layout.LayoutConstraints constraints) =>
+            Layout.SizeHints.Fixed(constraints.Clamp(new Size(10, 4)));
+
+        protected override void RenderOverride(CellBuffer buffer)
+        {
+            Observed = App!.GetFrameDiagnostics();
+        }
+    }
+
+    [TestMethod]
     public void FrameDiagnostics_CollectsWithoutOverlayAndReleasesCounters()
     {
         using var terminal = new TerminalInstance(new VirtualTerminalBackend(TextWriter.Null, TextWriter.Null, new TerminalSize(100, 26)));

@@ -1,4 +1,7 @@
-// Prototype: shape of a read-only snapshot for an app-owned diagnostics consumer.
+// Copyright (c) Alexandre Mutel. All rights reserved.
+// Licensed under the BSD-Clause 2 license.
+// See license.txt file in the project root for full license information.
+
 using XenoAtom.Terminal.UI.Geometry;
 
 namespace XenoAtom.Terminal.UI;
