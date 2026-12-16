@@ -2292,7 +2292,11 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
             viewportBounds,
             _renderFrameIndex,
             textRepaintBounds,
-            ToGraphicsTextFrameKind(sceneRenderMode));
+            ToGraphicsTextFrameKind(sceneRenderMode))
+        {
+            WillClearTextScreen = hostKind == TerminalHostKind.Fullscreen &&
+                _fullscreenHost?.WillClear(viewportBounds.Width, viewportBounds.Height) == true
+        };
 
     private bool HasPendingGraphicsOutput(IBufferedTerminalGraphicsPresenter? presenter, TerminalGraphicsPresentContext context, DebugOverlayMetrics? metrics)
     {
@@ -2303,16 +2307,19 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
             return false;
         }
 
-        if (metrics is null)
+        context.TextInvalidationHost = context.HostKind == TerminalHostKind.Fullscreen ? _fullscreenHost : null;
+        try
         {
-            return presenter.HasPendingOutput(_graphicsCommands, context);
+            var t0 = metrics is null ? 0 : Stopwatch.GetTimestamp();
+            var hasPendingOutput = presenter.HasPendingOutput(_graphicsCommands, context);
+            metrics?.RecordGraphicsHasPendingOutput(hasPendingOutput, Math.Max(0, Stopwatch.GetTimestamp() - t0));
+            metrics?.RecordGraphicsPresenter(_options.GraphicsPresenter, buffered: true);
+            return hasPendingOutput;
         }
-
-        var t0 = Stopwatch.GetTimestamp();
-        var hasPendingOutput = presenter.HasPendingOutput(_graphicsCommands, context);
-        metrics.RecordGraphicsHasPendingOutput(hasPendingOutput, Math.Max(0, Stopwatch.GetTimestamp() - t0));
-        metrics.RecordGraphicsPresenter(_options.GraphicsPresenter, buffered: true);
-        return hasPendingOutput;
+        finally
+        {
+            context.TextInvalidationHost = null;
+        }
     }
 
     private void PresentGraphicsCommands(TerminalGraphicsPresentContext context, DebugOverlayMetrics? metrics)

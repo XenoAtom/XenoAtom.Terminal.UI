@@ -41,6 +41,27 @@ public sealed class CellBufferDiffRenderer : IDisposable
         _lastCursorY = 0;
     }
 
+    internal bool WillClear(int width, int height) =>
+        _lastScalars is null || _lastWidth != width || _lastHeight != height;
+
+    internal void InvalidatePreviousCells(Geometry.Rectangle area)
+    {
+        if (_lastScalars is not { } previous || area.Width <= 0 || area.Height <= 0)
+        {
+            return;
+        }
+
+        int left = Math.Clamp(area.X, 0, _lastWidth);
+        int right = Math.Clamp(area.Right, left, _lastWidth);
+        int top = Math.Clamp(area.Y, 0, _lastHeight);
+        int bottom = Math.Clamp(area.Bottom, top, _lastHeight);
+        for (int y = top; y < bottom; y++)
+        {
+            // Previous scalars only participate in equality checks. This value cannot be a glyph or text-element ID.
+            previous.AsSpan(y * _lastWidth + left, right - left).Fill(int.MinValue);
+        }
+    }
+
     /// <inheritdoc />
     public void Dispose() => _builder.Dispose();
 
