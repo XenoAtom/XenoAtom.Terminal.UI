@@ -170,106 +170,105 @@ public sealed class CellBufferDiffRenderer : IDisposable
         for (var y = 0; y < height; y++)
         {
             var rowIndex = y * width;
-            var firstChanged = -1;
-            var lastChanged = -1;
-
-            for (var x = 0; x < width; x++)
+            for (var scan = 0; scan < width;)
             {
-                var i = rowIndex + x;
-                if (forceFull || scalars[i] != lastScalars[i] || cells[i] != lastCells[i] || hyperlinks[i] != lastHyperlinks[i])
+                var firstChanged = scan;
+                if (!forceFull)
                 {
-                    firstChanged = x;
-                    break;
-                }
-            }
-
-            if (firstChanged < 0)
-            {
-                continue;
-            }
-
-            anyCellChanges = true;
-            for (var x = width - 1; x >= firstChanged; x--)
-            {
-                var i = rowIndex + x;
-                if (forceFull || scalars[i] != lastScalars[i] || cells[i] != lastCells[i] || hyperlinks[i] != lastHyperlinks[i])
-                {
-                    lastChanged = x;
-                    break;
-                }
-            }
-
-            if (lastChanged < 0)
-            {
-                continue;
-            }
-
-            firstChanged = AdjustStartForWideGlyph(cells, rowIndex, firstChanged);
-            lastChanged = AdjustEndForWideGlyph(buffer, scalars, cells, rowIndex, lastChanged, width);
-
-            if (collectMetrics)
-            {
-                cellsTouched += (lastChanged - firstChanged) + 1;
-            }
-
-            BeginOutput();
-            writer.CursorPosition(y + 1, firstChanged + 1);
-
-            var xPos = firstChanged;
-            while (xPos <= lastChanged)
-            {
-                var i = rowIndex + xPos;
-                var cell = cells[i];
-                if (cell.IsContinuation)
-                {
-                    xPos++;
-                    continue;
-                }
-
-                var nextStyle = MapStyle(cell);
-                if (nextStyle != currentStyle)
-                {
-                    writer.StyleTransition(currentStyle, nextStyle);
-                    currentStyle = nextStyle;
-                }
-
-                var nextHyperlink = hyperlinks[i];
-                if (nextHyperlink != currentHyperlink)
-                {
-                    if (currentHyperlink != 0)
+                    while (firstChanged < width &&
+                           scalars[rowIndex + firstChanged] == lastScalars[rowIndex + firstChanged] &&
+                           cells[rowIndex + firstChanged] == lastCells[rowIndex + firstChanged] &&
+                           hyperlinks[rowIndex + firstChanged] == lastHyperlinks[rowIndex + firstChanged])
                     {
-                        writer.EndLink();
-                    }
-
-                    currentHyperlink = 0;
-                    if (nextHyperlink != 0 && buffer.TryGetHyperlinkUri(nextHyperlink, out var uri))
-                    {
-                        writer.BeginLink(uri);
-                        currentHyperlink = nextHyperlink;
+                        firstChanged++;
                     }
                 }
 
-                var scalar = scalars[i];
-                if (scalar == 0)
+                if (firstChanged == width)
                 {
-                    writer.Write(" ");
-                    xPos++;
-                    continue;
+                    break;
                 }
 
-                if (scalar < 0 && buffer.TryGetTextElement(scalar, out var textElement, out var elementWidth))
+                var lastChanged = forceFull ? width - 1 : firstChanged;
+                // Keep short gaps in one span when repositioning would cost more than rewriting them.
+                const int maxGap = 3;
+                for (var column = firstChanged + 1; !forceFull && column < width && column - lastChanged <= maxGap + 1; column++)
                 {
-                    writer.Write(textElement);
-                    xPos += Math.Max(1, elementWidth);
-                    continue;
+                    var i = rowIndex + column;
+                    if (scalars[i] != lastScalars[i] || cells[i] != lastCells[i] || hyperlinks[i] != lastHyperlinks[i])
+                    {
+                        lastChanged = column;
+                    }
                 }
 
-                var rune = new Rune(scalar);
-                var written = rune.EncodeToUtf16(runeBuffer);
-                writer.Write(runeBuffer[..written]);
+                anyCellChanges = true;
+                firstChanged = AdjustStartForWideGlyph(cells, rowIndex, firstChanged);
+                lastChanged = AdjustEndForWideGlyph(buffer, scalars, cells, rowIndex, lastChanged, width);
+                scan = lastChanged + 1;
+                if (collectMetrics)
+                {
+                    cellsTouched += (lastChanged - firstChanged) + 1;
+                }
 
-                var runeWidth = buffer.GetRuneWidth(rune);
-                xPos += Math.Max(1, runeWidth);
+                BeginOutput();
+                writer.CursorPosition(y + 1, firstChanged + 1);
+
+                var xPos = firstChanged;
+                while (xPos <= lastChanged)
+                {
+                    var i = rowIndex + xPos;
+                    var cell = cells[i];
+                    if (cell.IsContinuation)
+                    {
+                        xPos++;
+                        continue;
+                    }
+
+                    var nextStyle = MapStyle(cell);
+                    if (nextStyle != currentStyle)
+                    {
+                        writer.StyleTransition(currentStyle, nextStyle);
+                        currentStyle = nextStyle;
+                    }
+
+                    var nextHyperlink = hyperlinks[i];
+                    if (nextHyperlink != currentHyperlink)
+                    {
+                        if (currentHyperlink != 0)
+                        {
+                            writer.EndLink();
+                        }
+
+                        currentHyperlink = 0;
+                        if (nextHyperlink != 0 && buffer.TryGetHyperlinkUri(nextHyperlink, out var uri))
+                        {
+                            writer.BeginLink(uri);
+                            currentHyperlink = nextHyperlink;
+                        }
+                    }
+
+                    var scalar = scalars[i];
+                    if (scalar == 0)
+                    {
+                        writer.Write(" ");
+                        xPos++;
+                        continue;
+                    }
+
+                    if (scalar < 0 && buffer.TryGetTextElement(scalar, out var textElement, out var elementWidth))
+                    {
+                        writer.Write(textElement);
+                        xPos += Math.Max(1, elementWidth);
+                        continue;
+                    }
+
+                    var rune = new Rune(scalar);
+                    var written = rune.EncodeToUtf16(runeBuffer);
+                    writer.Write(runeBuffer[..written]);
+
+                    var runeWidth = buffer.GetRuneWidth(rune);
+                    xPos += Math.Max(1, runeWidth);
+                }
             }
         }
 

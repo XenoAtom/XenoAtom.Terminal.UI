@@ -47,9 +47,10 @@ public sealed class GraphicsRepaintTests
     public void FullscreenGraphics_RepairsDisjointFootprintsInOneRow()
     {
         using var output = new StringWriter();
-        using var terminal = new TerminalInstance(new VirtualTerminalBackend(output, TextWriter.Null, new TerminalSize(40, 10)));
-        using var presenter = new RepairPresenter(0) { SecondColumn = 4 };
-        var app = new TerminalApp(new TextBlock("A---Z"), terminal, new TerminalAppOptions
+        using var terminal = new TerminalInstance(new VirtualTerminalBackend(output, TextWriter.Null, new TerminalSize(80, 10)));
+        var gap = new string('-', 60);
+        using var presenter = new RepairPresenter(0) { SecondColumn = gap.Length + 1 };
+        var app = new TerminalApp(new TextBlock($"A{gap}Z"), terminal, new TerminalAppOptions
         {
             HostKind = TerminalHostKind.Fullscreen,
             GraphicsPresenter = presenter
@@ -63,7 +64,10 @@ public sealed class GraphicsRepaintTests
         app.RequestGraphicsRender();
         driver.Tick();
 
-        Assert.Contains("A---Z", output.ToString());
+        var sequence = output.ToString();
+        Assert.Contains("A", sequence);
+        Assert.Contains("Z", sequence);
+        Assert.DoesNotContain(gap, sequence);
         Assert.DoesNotContain("\x1b[2J", output.ToString());
     }
 
