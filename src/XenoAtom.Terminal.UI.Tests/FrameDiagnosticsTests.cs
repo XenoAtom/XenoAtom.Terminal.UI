@@ -5,7 +5,6 @@
 using XenoAtom.Ansi;
 using XenoAtom.Terminal.Backends;
 using XenoAtom.Terminal.UI.Controls;
-using XenoAtom.Terminal.UI.Design;
 using XenoAtom.Terminal.UI.Geometry;
 using XenoAtom.Terminal.UI.Hosting;
 using XenoAtom.Terminal.UI.Rendering;
