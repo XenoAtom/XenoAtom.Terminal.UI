@@ -27,6 +27,9 @@ public sealed partial class TerminalUiGenerator : IIncrementalGenerator
 
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
+        context.RegisterSourceOutput(context.CompilationProvider, static (spc, compilation) =>
+            DesignerCatalogEmitter.Emit(spc, compilation));
+
         var bindableProperties = context.SyntaxProvider
             .ForAttributeWithMetadataName(
                 BindableAttributeMetadataName,
