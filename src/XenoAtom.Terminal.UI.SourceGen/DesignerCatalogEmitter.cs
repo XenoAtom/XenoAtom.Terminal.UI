@@ -3,6 +3,7 @@
 // See license.txt file in the project root for full license information.
 
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Linq;
 using System.Text;
 using Microsoft.CodeAnalysis;
@@ -13,85 +14,112 @@ internal static class DesignerCatalogEmitter
 {
     private static readonly SymbolDisplayFormat Qualified = SymbolDisplayFormat.FullyQualifiedFormat;
 
-    public static string? Build(Compilation compilation, System.Threading.CancellationToken cancellationToken)
+    internal readonly record struct Entry(string Type, string Source);
+
+    public static ImmutableArray<Entry> Describe(GeneratorSyntaxContext context, System.Threading.CancellationToken cancellationToken)
     {
-        if (compilation.AssemblyName != "XenoAtom.Terminal.UI"
-            || compilation.GetTypeByMetadataName("XenoAtom.Terminal.UI.Visual") is not { } visual)
+        var compilation = context.SemanticModel.Compilation;
+        if (compilation.AssemblyName != "XenoAtom.Terminal.UI" ||
+            context.SemanticModel.GetDeclaredSymbol(context.Node, cancellationToken) is not INamedTypeSymbol type ||
+            compilation.GetTypeByMetadataName("XenoAtom.Terminal.UI.Visual") is not { } visual)
         {
-            return null;
+            return [];
         }
 
-        var controls = compilation.GlobalNamespace.GetNamespaceMembers().Single(n => n.Name == "XenoAtom")
-            .GetNamespaceMembers().Single(n => n.Name == "Terminal")
-            .GetNamespaceMembers().Single(n => n.Name == "UI")
-            .GetNamespaceMembers().Single(n => n.Name == "Controls");
-        var types = new List<INamedTypeSymbol> { visual };
-        foreach (var type in controls.GetTypeMembers().OrderBy(t => t.Name, System.StringComparer.Ordinal))
+        if (type.TypeKind == TypeKind.Enum)
         {
-            if (type.IsAbstract || type.DeclaredAccessibility != Accessibility.Public ||
-                !CanUse(type) || !Inherits(type, visual))
-            {
-                continue;
-            }
+            return type.ContainingType is null && type.DeclaredAccessibility == Accessibility.Public && CanUse(type) &&
+                compilation.GetTypeByMetadataName("XenoAtom.Terminal.UI.Controls.EnumSelect`1") is { } enumSelect
+                ? [DescribeEntry(enumSelect.Construct(type), visual)]
+                : [];
+        }
 
-            if (type.Arity == 0)
+        if (SymbolEqualityComparer.Default.Equals(type, visual))
+        {
+            return [DescribeEntry(visual, visual)];
+        }
+
+        if (type.ContainingType is not null || type.ContainingNamespace.ToDisplayString() != "XenoAtom.Terminal.UI.Controls" ||
+            type.IsAbstract || type.DeclaredAccessibility != Accessibility.Public || !CanUse(type) || !Inherits(type, visual))
+        {
+            return [];
+        }
+
+        if (type.Arity == 0)
+        {
+            return [DescribeEntry(type, visual)];
+        }
+
+        if (type.Arity != 1)
+        {
+            return [];
+        }
+
+        if (type.Name == "EnumSelect")
+        {
+            var entries = ImmutableArray.CreateBuilder<Entry>();
+            foreach (var name in new[] { "System.DayOfWeek", "System.ConsoleColor" })
             {
-                types.Add(type);
-            }
-            else if (type.Arity == 1)
-            {
-                switch (type.Name)
+                if (compilation.GetTypeByMetadataName(name) is { } systemEnum)
                 {
-                    case "EnumSelect":
-                        foreach (var enumeration in Enums(compilation.Assembly.GlobalNamespace))
-                        {
-                            types.Add(type.Construct(enumeration));
-                        }
-                        foreach (var name in new[] { "System.DayOfWeek", "System.ConsoleColor" })
-                        {
-                            if (compilation.GetTypeByMetadataName(name) is { } systemEnum)
-                            {
-                                types.Add(type.Construct(systemEnum));
-                            }
-                        }
-                        break;
-                    case "NumberBox" or "Slider":
-                        types.Add(type.Construct(compilation.GetSpecialType(SpecialType.System_Double)));
-                        break;
-                    case "DataPresenter":
-                        types.Add(type.Construct(compilation.GetSpecialType(SpecialType.System_Object)));
-                        break;
-                    case "Select" or "ListBox" or "OptionList" or "RadioButtonList" or "SelectionList":
-                        types.Add(type.Construct(compilation.GetSpecialType(SpecialType.System_String)));
-                        break;
+                    entries.Add(DescribeEntry(type.Construct(systemEnum), visual));
                 }
             }
+
+            return entries.ToImmutable();
         }
 
+        var argument = type.Name switch
+        {
+            "NumberBox" or "Slider" => SpecialType.System_Double,
+            "DataPresenter" => SpecialType.System_Object,
+            "Select" or "ListBox" or "OptionList" or "RadioButtonList" or "SelectionList" => SpecialType.System_String,
+            _ => SpecialType.None
+        };
+        return argument == SpecialType.None
+            ? []
+            : [DescribeEntry(type.Construct(compilation.GetSpecialType(argument)), visual)];
+    }
+
+    private static Entry DescribeEntry(INamedTypeSymbol type, INamedTypeSymbol visual)
+    {
+        var source = new StringBuilder();
+        EmitDescriptor(source, type, visual);
+        return new Entry(type.ToDisplayString(Qualified), source.ToString());
+    }
+
+    public static void Emit(SourceProductionContext context, ImmutableArray<Entry> entries)
+    {
+        if (entries.IsDefaultOrEmpty)
+        {
+            return;
+        }
+
+        var types = entries.Distinct().OrderBy(entry => entry.Type, System.StringComparer.Ordinal).ToArray();
         var source = new StringBuilder("#nullable enable\nnamespace XenoAtom.Terminal.UI.Design;\n\npublic static partial class DesignerControlCatalog\n{\n");
         source.AppendLine("    private static partial DesignerControl? FindGenerated(global::System.Type type)");
         source.AppendLine("    {");
-        for (var index = 0; index < types.Count; index++)
+        for (var index = 0; index < types.Length; index++)
         {
-            source.Append("        if (type == typeof(").Append(types[index].ToDisplayString(Qualified))
+            source.Append("        if (type == typeof(").Append(types[index].Type)
                 .Append(")) return Entry").Append(index).AppendLine(".Value;");
         }
         source.AppendLine("        return null;").AppendLine("    }");
 
-        for (var index = 0; index < types.Count; index++)
+        for (var index = 0; index < types.Length; index++)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            EmitDescriptor(source, types[index], visual, index);
+            context.CancellationToken.ThrowIfCancellationRequested();
+            source.Append("    private static class Entry").Append(index).AppendLine();
+            source.Append(types[index].Source);
         }
         source.AppendLine("}");
-        return source.ToString();
+        context.AddSource("DesignerControlCatalog.g.cs", source.ToString());
     }
-
-    private static void EmitDescriptor(StringBuilder source, INamedTypeSymbol type, INamedTypeSymbol visual, int index)
+    private static void EmitDescriptor(StringBuilder source, INamedTypeSymbol type, INamedTypeSymbol visual)
     {
         var name = type.ToDisplayString(Qualified);
         var properties = Properties(type).ToArray();
-        source.Append("    private static class Entry").Append(index).AppendLine().AppendLine("    {");
+        source.AppendLine("    {");
         source.Append("        internal static readonly DesignerControl Value = new(typeof(").Append(name).AppendLine("),");
         if (!type.IsAbstract && type.InstanceConstructors.Any(c => c.DeclaredAccessibility == Accessibility.Public && c.Parameters.Length == 0 &&
             !type.GetMembers().OfType<IPropertySymbol>().Any(p => p.IsRequired)))
@@ -110,11 +138,21 @@ internal static class DesignerCatalogEmitter
         {
             var valueType = prop.Type.ToDisplayString(Qualified.WithMiscellaneousOptions(
                 Qualified.MiscellaneousOptions | SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier));
-            source.Append("                new(\"").Append(prop.Name)
-                .Append("\", typeof(").Append(prop.Type.ToDisplayString(Qualified)).Append("), static v => ((")
-                .Append(name).Append(")v).@").Append(prop.Name)
-                .Append(", static (v, value) => ((").Append(name).Append(")v).@").Append(prop.Name)
-                .Append(" = (").Append(valueType).AppendLine(")value!),");
+            var read = "static v => ((" + name + ")v).@" + prop.Name;
+            var write = "static (v, value) => ((" + name + ")v).@" + prop.Name + " = (" + valueType + ")value!";
+            if (prop.Type.IsValueType)
+            {
+                var typedWrite = "static (v, value) => ((" + name + ")v).@" + prop.Name + " = value";
+                source.Append("                new DesignerValueProperty<").Append(valueType).Append(">(\"")
+                    .Append(prop.Name).Append("\", ").Append(read).Append(", ").Append(write)
+                    .Append(", ").Append(read).Append(", ").Append(typedWrite).AppendLine("),");
+            }
+            else
+            {
+                source.Append("                new DesignerProperty(\"").Append(prop.Name)
+                    .Append("\", typeof(").Append(prop.Type.ToDisplayString(Qualified)).Append("), ")
+                    .Append(read).Append(", ").Append(write).AppendLine("),");
+            }
         }
         source.Append("            })");
         var children = properties.FirstOrDefault(p => p.Name == "Children" &&
@@ -210,7 +248,5 @@ internal static class DesignerCatalogEmitter
         return false;
     }
 
-    private static IEnumerable<INamedTypeSymbol> Enums(INamespaceSymbol ns) =>
-        ns.GetTypeMembers().Where(t => t.TypeKind == TypeKind.Enum && t.DeclaredAccessibility == Accessibility.Public && CanUse(t))
-            .Concat(ns.GetNamespaceMembers().OrderBy(n => n.Name, System.StringComparer.Ordinal).SelectMany(Enums));
+
 }

@@ -52,6 +52,27 @@ public sealed class DesignerCatalogTests
     }
 
     [TestMethod]
+    public void DesignerCatalog_TypedValueAccessDoesNotBox()
+    {
+        var entry = DesignerControlCatalog.Find(typeof(TextBlock))!;
+        var property = (DesignerValueProperty<bool>)entry.Properties.Single(p => p.Name == nameof(Visual.IsEnabled));
+        var visual = new TextBlock("ready");
+        property.SetTypedValue(visual, false);
+        Assert.IsFalse(property.GetTypedValue(visual));
+        Assert.AreEqual(false, property.GetValue(visual));
+
+        var get = property.GetTypedValue;
+        for (var i = 0; i < 10_000; i++) _ = get(visual);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var result = false;
+        for (var i = 0; i < 100_000; i++) result |= get(visual);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.IsFalse(result);
+        Assert.AreEqual(0L, allocated);
+    }
+
+    [TestMethod]
     public void DesignerCatalog_NamedSlotCanReplaceAndClearChild()
     {
         var descriptor = DesignerControlCatalog.Find(typeof(DockLayout));

@@ -16,6 +16,46 @@ namespace XenoAtom.Terminal.UI.Tests;
 public sealed class TerminalUiGeneratorTests
 {
     [TestMethod]
+    public void DesignerCatalog_ReusesDescriptorsAfterUnrelatedEdit()
+    {
+        var parseOptions = CSharpParseOptions.Default.WithLanguageVersion(LanguageVersion.Preview);
+        var declarations = CSharpSyntaxTree.ParseText("""
+            namespace XenoAtom.Terminal.UI
+            {
+                public class Visual : object { }
+                namespace Controls
+                {
+                    public sealed class Probe : Visual { public int Value { get; set; } }
+                }
+            }
+            """, parseOptions);
+        var unrelated = CSharpSyntaxTree.ParseText("internal class Helper { int M() => 1; }", parseOptions);
+        var compilation = CSharpCompilation.Create("XenoAtom.Terminal.UI",
+            [declarations, unrelated], [MetadataReference.CreateFromFile(typeof(object).Assembly.Location)]);
+        GeneratorDriver driver = CSharpGeneratorDriver.Create(
+            [new TerminalUiGenerator().AsSourceGenerator()], parseOptions: parseOptions,
+            driverOptions: new GeneratorDriverOptions(IncrementalGeneratorOutputKind.None, trackIncrementalGeneratorSteps: true));
+
+        driver = driver.RunGenerators(compilation);
+        var initial = GetCatalog(driver);
+
+        var changedHelper = CSharpSyntaxTree.ParseText("internal class Helper { int M() => 2; }", parseOptions);
+        compilation = compilation.ReplaceSyntaxTree(unrelated, changedHelper);
+        driver = driver.RunGenerators(compilation);
+        Assert.AreEqual(initial, GetCatalog(driver));
+        var steps = driver.GetRunResult().Results.Single().TrackedSteps["DesignerCatalogInputs"];
+        Assert.IsTrue(steps.SelectMany(step => step.Outputs).All(output =>
+            output.Reason is IncrementalStepRunReason.Cached or IncrementalStepRunReason.Unchanged));
+
+        var changedControl = CSharpSyntaxTree.ParseText(declarations.ToString().Replace("int Value", "bool Value"), parseOptions);
+        driver = driver.RunGenerators(compilation.ReplaceSyntaxTree(declarations, changedControl));
+        Assert.Contains("DesignerValueProperty<bool>", GetCatalog(driver));
+
+        static string GetCatalog(GeneratorDriver driver) => driver.GetRunResult().Results.Single().GeneratedSources
+            .Single(source => source.HintName == "DesignerControlCatalog.g.cs").SourceText.ToString();
+    }
+
+    [TestMethod]
     public void Generates_Bindings_And_RoutedEvents()
     {
         const string source = """

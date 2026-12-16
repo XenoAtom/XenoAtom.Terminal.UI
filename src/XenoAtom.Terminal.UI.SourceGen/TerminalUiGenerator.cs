@@ -27,15 +27,12 @@ public sealed partial class TerminalUiGenerator : IIncrementalGenerator
 
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
-        var designerCatalog = context.CompilationProvider.Select(static (compilation, token) =>
-            DesignerCatalogEmitter.Build(compilation, token));
-        context.RegisterSourceOutput(designerCatalog, static (spc, source) =>
-        {
-            if (source is not null)
-            {
-                spc.AddSource("DesignerControlCatalog.g.cs", source);
-            }
-        });
+        var designerEntries = context.SyntaxProvider.CreateSyntaxProvider(
+            static (node, _) => node is TypeDeclarationSyntax { BaseList: not null } or EnumDeclarationSyntax,
+            static (syntax, token) => DesignerCatalogEmitter.Describe(syntax, token))
+            .SelectMany(static (entries, _) => entries);
+        context.RegisterSourceOutput(designerEntries.Collect().WithTrackingName("DesignerCatalogInputs"), static (spc, entries) =>
+            DesignerCatalogEmitter.Emit(spc, entries));
 
         var bindableProperties = context.SyntaxProvider
             .ForAttributeWithMetadataName(

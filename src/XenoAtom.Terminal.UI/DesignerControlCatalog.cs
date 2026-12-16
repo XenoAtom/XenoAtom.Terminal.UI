@@ -9,8 +9,14 @@ namespace XenoAtom.Terminal.UI.Design;
 /// <param name="PropertyType">The CLR property type.</param>
 /// <param name="GetValue">Reads the property from a compatible visual.</param>
 /// <param name="SetValue">Writes the property on a compatible visual.</param>
-public sealed record DesignerProperty(
+public record DesignerProperty(
     string Name, Type PropertyType, Func<Visual, object?> GetValue, Action<Visual, object?> SetValue);
+
+/// <summary>Exposes typed accessors for a value-type property without boxing.</summary>
+public sealed record DesignerValueProperty<T>(
+    string Name, Func<Visual, object?> GetValue, Action<Visual, object?> SetValue,
+    Func<Visual, T> GetTypedValue, Action<Visual, T> SetTypedValue)
+    : DesignerProperty(Name, typeof(T), GetValue, SetValue);
 
 /// <summary>A named location that owns a visual.</summary>
 /// <param name="Name">The CLR property name.</param>
