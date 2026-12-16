@@ -35,6 +35,23 @@ public sealed class DesignerCatalogTests
     }
 
     [TestMethod]
+    public void DesignerCatalog_UsesExplicitGenericClosuresAndStaticPropertyDelegates()
+    {
+        Assert.IsNotNull(DesignerControlCatalog.Find(typeof(NumberBox<double>)));
+        Assert.IsNotNull(DesignerControlCatalog.Find(typeof(Select<string>)));
+        Assert.IsNull(DesignerControlCatalog.Find(typeof(NumberBox<int>)));
+        Assert.IsNull(DesignerControlCatalog.Find(typeof(TabPage)));
+
+        var descriptor = DesignerControlCatalog.Find(typeof(TextBlock))!;
+        var enabled = descriptor.Properties.Single(property => property.Name == nameof(Visual.IsEnabled));
+        // A compiler-cached lambda may have a shared target, but cannot capture per-property state.
+        Assert.AreSame(enabled.GetValue.Target, enabled.SetValue.Target);
+        var visual = new TextBlock("ready");
+        enabled.SetValue(visual, false);
+        Assert.AreEqual(false, enabled.GetValue(visual));
+    }
+
+    [TestMethod]
     public void DesignerCatalog_NamedSlotCanReplaceAndClearChild()
     {
         var descriptor = DesignerControlCatalog.Find(typeof(DockLayout));

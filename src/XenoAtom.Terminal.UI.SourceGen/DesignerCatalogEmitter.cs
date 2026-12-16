@@ -13,12 +13,12 @@ internal static class DesignerCatalogEmitter
 {
     private static readonly SymbolDisplayFormat Qualified = SymbolDisplayFormat.FullyQualifiedFormat;
 
-    public static void Emit(SourceProductionContext context, Compilation compilation)
+    public static string? Build(Compilation compilation, System.Threading.CancellationToken cancellationToken)
     {
         if (compilation.AssemblyName != "XenoAtom.Terminal.UI"
             || compilation.GetTypeByMetadataName("XenoAtom.Terminal.UI.Visual") is not { } visual)
         {
-            return;
+            return null;
         }
 
         var controls = compilation.GlobalNamespace.GetNamespaceMembers().Single(n => n.Name == "XenoAtom")
@@ -55,13 +55,14 @@ internal static class DesignerCatalogEmitter
                             }
                         }
                         break;
-                    default:
-                        types.Add(type.Construct(compilation.GetSpecialType(type.Name switch
-                        {
-                            "NumberBox" or "Slider" => SpecialType.System_Double,
-                            "DataPresenter" => SpecialType.System_Object,
-                            _ => SpecialType.System_String
-                        })));
+                    case "NumberBox" or "Slider":
+                        types.Add(type.Construct(compilation.GetSpecialType(SpecialType.System_Double)));
+                        break;
+                    case "DataPresenter":
+                        types.Add(type.Construct(compilation.GetSpecialType(SpecialType.System_Object)));
+                        break;
+                    case "Select" or "ListBox" or "OptionList" or "RadioButtonList" or "SelectionList":
+                        types.Add(type.Construct(compilation.GetSpecialType(SpecialType.System_String)));
                         break;
                 }
             }
@@ -79,10 +80,11 @@ internal static class DesignerCatalogEmitter
 
         for (var index = 0; index < types.Count; index++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             EmitDescriptor(source, types[index], visual, index);
         }
         source.AppendLine("}");
-        context.AddSource("DesignerControlCatalog.g.cs", source.ToString());
+        return source.ToString();
     }
 
     private static void EmitDescriptor(StringBuilder source, INamedTypeSymbol type, INamedTypeSymbol visual, int index)
@@ -108,9 +110,11 @@ internal static class DesignerCatalogEmitter
         {
             var valueType = prop.Type.ToDisplayString(Qualified.WithMiscellaneousOptions(
                 Qualified.MiscellaneousOptions | SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier));
-            source.Append("                Property<").Append(name).Append(", ").Append(valueType).Append(">(\"")
-                .Append(prop.Name).Append("\", static v => v.@").Append(prop.Name)
-                .Append(", static (v, value) => v.@").Append(prop.Name).AppendLine(" = value),");
+            source.Append("                new(\"").Append(prop.Name)
+                .Append("\", typeof(").Append(prop.Type.ToDisplayString(Qualified)).Append("), static v => ((")
+                .Append(name).Append(")v).@").Append(prop.Name)
+                .Append(", static (v, value) => ((").Append(name).Append(")v).@").Append(prop.Name)
+                .Append(" = (").Append(valueType).AppendLine(")value!),");
         }
         source.Append("            })");
         var children = properties.FirstOrDefault(p => p.Name == "Children" &&
@@ -173,7 +177,7 @@ internal static class DesignerCatalogEmitter
         ("DockLayout", "Top" or "Bottom") => true,
         ("Header" or "Footer", "Left" or "Center" or "Right") => true,
         ("StatusBar", "LeftText" or "RightText") => true,
-        ("Collapsible" or "TabPage", "Header") => true,
+        ("Collapsible", "Header") => true,
         ("Toast" or "Dialog", "Title") => true,
         ("Dialog" or "Group", "TopLeftText" or "TopRightText" or "BottomLeftText" or "BottomRightText") => true,
         ("Spinner", "Label") => true,

@@ -39,7 +39,5 @@ public static partial class DesignerControlCatalog
 
     private static partial DesignerControl? FindGenerated(Type type);
 
-    private static DesignerProperty Property<TVisual, TValue>(
-        string name, Func<TVisual, TValue> get, Action<TVisual, TValue> set) where TVisual : Visual =>
-        new(name, typeof(TValue), visual => get((TVisual)visual), (visual, value) => set((TVisual)visual, (TValue)value!));
+
 }
