@@ -197,11 +197,8 @@ internal static class DesignerCatalogEmitter
             source.AppendLine()
                 .Append("        private sealed class Property_").Append(prop.Name)
                 .Append("() : DesignerValueProperty<").Append(valueType).Append(">(\"").Append(prop.Name)
-                .AppendLine("\", ReadBoxed, WriteBoxed)")
+                .AppendLine("\")")
                 .AppendLine("        {")
-                .Append("            private static object? ReadBoxed(Visual visual) => ").Append(access).AppendLine(";")
-                .Append("            private static void WriteBoxed(Visual visual, object? value) => ").Append(access)
-                .Append(" = (").Append(valueType).AppendLine(")value!;")
                 .Append("            public override ").Append(valueType).Append(" GetTypedValue(Visual visual) => ").Append(access).AppendLine(";")
                 .Append("            public override void SetTypedValue(Visual visual, ").Append(valueType).Append(" value) => ").Append(access).AppendLine(" = value;")
                 .AppendLine("        }");

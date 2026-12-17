@@ -17,21 +17,48 @@ public class DesignerProperty(string name, Type propertyType, Func<Visual, objec
     /// <summary>Gets the CLR property type.</summary>
     public Type PropertyType { get; } = propertyType;
 
+    private protected Func<Visual, object?>? Getter = getValue;
+    private protected Action<Visual, object?>? Setter = setValue;
+
     /// <summary>Gets the callback that reads the property.</summary>
-    public Func<Visual, object?> GetValue { get; } = getValue;
+    public virtual Func<Visual, object?> GetValue => Getter!;
 
     /// <summary>Gets the callback that writes the property.</summary>
-    public Action<Visual, object?> SetValue { get; } = setValue;
+    public virtual Action<Visual, object?> SetValue => Setter!;
 }
 
 /// <summary>Exposes typed accessors for a value-type property without boxing.</summary>
 /// <typeparam name="T">The property value type.</typeparam>
 public abstract class DesignerValueProperty<T> : DesignerProperty
 {
-    internal DesignerValueProperty(string name, Func<Visual, object?> getValue, Action<Visual, object?> setValue)
-        : base(name, typeof(T), getValue, setValue)
+    internal DesignerValueProperty(string name)
+        : base(name, typeof(T), null!, null!)
     {
     }
+
+    /// <inheritdoc />
+    public sealed override Func<Visual, object?> GetValue =>
+        Volatile.Read(ref Getter) ?? InitializeGetter();
+
+    /// <inheritdoc />
+    public sealed override Action<Visual, object?> SetValue =>
+        Volatile.Read(ref Setter) ?? InitializeSetter();
+
+    private Func<Visual, object?> InitializeGetter()
+    {
+        Func<Visual, object?> callback = ReadBoxed;
+        return Interlocked.CompareExchange(ref Getter, callback, null) ?? callback;
+    }
+
+    private Action<Visual, object?> InitializeSetter()
+    {
+        Action<Visual, object?> callback = WriteBoxed;
+        return Interlocked.CompareExchange(ref Setter, callback, null) ?? callback;
+    }
+
+    private object? ReadBoxed(Visual visual) => GetTypedValue(visual);
+
+    private void WriteBoxed(Visual visual, object? value) => SetTypedValue(visual, (T)value!);
 
     /// <summary>Reads the property from a compatible visual.</summary>
     public abstract T GetTypedValue(Visual visual);

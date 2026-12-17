@@ -35,7 +35,7 @@ public sealed class DesignerCatalogTests
     }
 
     [TestMethod]
-    public void DesignerCatalog_UsesExplicitGenericClosuresAndStaticPropertyDelegates()
+    public void DesignerCatalog_UsesExplicitGenericClosuresAndCachesPropertyDelegates()
     {
         Assert.IsNotNull(DesignerControlCatalog.Find(typeof(NumberBox<double>)));
         Assert.IsNotNull(DesignerControlCatalog.Find(typeof(Select<string>)));
@@ -44,8 +44,10 @@ public sealed class DesignerCatalogTests
 
         var descriptor = DesignerControlCatalog.Find(typeof(TextBlock))!;
         var enabled = descriptor.Properties.Single(property => property.Name == nameof(Visual.IsEnabled));
-        Assert.IsNull(enabled.GetValue.Target);
-        Assert.IsNull(enabled.SetValue.Target);
+        var get = enabled.GetValue;
+        var set = enabled.SetValue;
+        Assert.AreSame(get, enabled.GetValue);
+        Assert.AreSame(set, enabled.SetValue);
         var visual = new TextBlock("ready");
         enabled.SetValue(visual, false);
         Assert.AreEqual(false, enabled.GetValue(visual));
