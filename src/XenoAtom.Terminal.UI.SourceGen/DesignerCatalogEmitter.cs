@@ -7,6 +7,7 @@ using System.Collections.Immutable;
 using System.Linq;
 using System.Text;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.Text;
 
 namespace XenoAtom.Terminal.UI.SourceGen;
 
@@ -113,7 +114,7 @@ internal static class DesignerCatalogEmitter
             source.Append(types[index].Source);
         }
         source.AppendLine("}");
-        context.AddSource("DesignerControlCatalog.g.cs", source.ToString());
+        context.AddSource("DesignerControlCatalog.g.cs", SourceText.From(source.ToString(), Encoding.UTF8));
     }
     private static void EmitDescriptor(StringBuilder source, INamedTypeSymbol type, INamedTypeSymbol visual)
     {
@@ -133,8 +134,9 @@ internal static class DesignerCatalogEmitter
 
         source.AppendLine("            global::System.Array.AsReadOnly(new DesignerProperty[]");
         source.AppendLine("            {");
-        foreach (var prop in properties.Where(p => p.SetMethod?.DeclaredAccessibility == Accessibility.Public &&
-            p.SetMethod.IsInitOnly == false && IsDataType(p.Type)))
+        var editableProperties = properties.Where(p => p.SetMethod?.DeclaredAccessibility == Accessibility.Public &&
+            p.SetMethod.IsInitOnly == false && IsDataType(p.Type)).ToArray();
+        foreach (var prop in editableProperties)
         {
             var valueType = prop.Type.ToDisplayString(Qualified.WithMiscellaneousOptions(
                 Qualified.MiscellaneousOptions | SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier));
@@ -142,10 +144,7 @@ internal static class DesignerCatalogEmitter
             var write = "static (v, value) => ((" + name + ")v).@" + prop.Name + " = (" + valueType + ")value!";
             if (prop.Type.IsValueType)
             {
-                var typedWrite = "static (v, value) => ((" + name + ")v).@" + prop.Name + " = value";
-                source.Append("                new DesignerValueProperty<").Append(valueType).Append(">(\"")
-                    .Append(prop.Name).Append("\", ").Append(read).Append(", ").Append(write)
-                    .Append(", ").Append(read).Append(", ").Append(typedWrite).AppendLine("),");
+                source.Append("                new Property_").Append(prop.Name).AppendLine("(),");
             }
             else
             {
@@ -190,7 +189,24 @@ internal static class DesignerCatalogEmitter
             }
             source.AppendLine("            })").Append("        }");
         }
-        source.AppendLine(";").AppendLine("    }");
+        source.AppendLine(";");
+        foreach (var prop in editableProperties.Where(static property => property.Type.IsValueType))
+        {
+            var valueType = prop.Type.ToDisplayString(Qualified);
+            var access = "((" + name + ")visual).@" + prop.Name;
+            source.AppendLine()
+                .Append("        private sealed class Property_").Append(prop.Name)
+                .Append("() : DesignerValueProperty<").Append(valueType).Append(">(\"").Append(prop.Name)
+                .AppendLine("\", ReadBoxed, WriteBoxed)")
+                .AppendLine("        {")
+                .Append("            private static object? ReadBoxed(Visual visual) => ").Append(access).AppendLine(";")
+                .Append("            private static void WriteBoxed(Visual visual, object? value) => ").Append(access)
+                .Append(" = (").Append(valueType).AppendLine(")value!;")
+                .Append("            public override ").Append(valueType).Append(" GetTypedValue(Visual visual) => ").Append(access).AppendLine(";")
+                .Append("            public override void SetTypedValue(Visual visual, ").Append(valueType).Append(" value) => ").Append(access).AppendLine(" = value;")
+                .AppendLine("        }");
+        }
+        source.AppendLine("    }");
     }
 
     private static IEnumerable<IPropertySymbol> Properties(INamedTypeSymbol type)

@@ -5,18 +5,40 @@
 namespace XenoAtom.Terminal.UI.Design;
 
 /// <summary>Describes a writable visual property.</summary>
-/// <param name="Name">The CLR property name.</param>
-/// <param name="PropertyType">The CLR property type.</param>
-/// <param name="GetValue">Reads the property from a compatible visual.</param>
-/// <param name="SetValue">Writes the property on a compatible visual.</param>
-public record DesignerProperty(
-    string Name, Type PropertyType, Func<Visual, object?> GetValue, Action<Visual, object?> SetValue);
+/// <param name="name">The CLR property name.</param>
+/// <param name="propertyType">The CLR property type.</param>
+/// <param name="getValue">Reads the property from a compatible visual.</param>
+/// <param name="setValue">Writes the property on a compatible visual.</param>
+public class DesignerProperty(string name, Type propertyType, Func<Visual, object?> getValue, Action<Visual, object?> setValue)
+{
+    /// <summary>Gets the CLR property name.</summary>
+    public string Name { get; } = name;
+
+    /// <summary>Gets the CLR property type.</summary>
+    public Type PropertyType { get; } = propertyType;
+
+    /// <summary>Gets the callback that reads the property.</summary>
+    public Func<Visual, object?> GetValue { get; } = getValue;
+
+    /// <summary>Gets the callback that writes the property.</summary>
+    public Action<Visual, object?> SetValue { get; } = setValue;
+}
 
 /// <summary>Exposes typed accessors for a value-type property without boxing.</summary>
-public sealed record DesignerValueProperty<T>(
-    string Name, Func<Visual, object?> GetValue, Action<Visual, object?> SetValue,
-    Func<Visual, T> GetTypedValue, Action<Visual, T> SetTypedValue)
-    : DesignerProperty(Name, typeof(T), GetValue, SetValue);
+/// <typeparam name="T">The property value type.</typeparam>
+public abstract class DesignerValueProperty<T> : DesignerProperty
+{
+    internal DesignerValueProperty(string name, Func<Visual, object?> getValue, Action<Visual, object?> setValue)
+        : base(name, typeof(T), getValue, setValue)
+    {
+    }
+
+    /// <summary>Reads the property from a compatible visual.</summary>
+    public abstract T GetTypedValue(Visual visual);
+
+    /// <summary>Writes the property on a compatible visual.</summary>
+    public abstract void SetTypedValue(Visual visual, T value);
+}
 
 /// <summary>A named location that owns a visual.</summary>
 /// <param name="Name">The CLR property name.</param>

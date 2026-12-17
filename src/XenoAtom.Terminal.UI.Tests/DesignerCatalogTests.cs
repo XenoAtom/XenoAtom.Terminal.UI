@@ -44,8 +44,8 @@ public sealed class DesignerCatalogTests
 
         var descriptor = DesignerControlCatalog.Find(typeof(TextBlock))!;
         var enabled = descriptor.Properties.Single(property => property.Name == nameof(Visual.IsEnabled));
-        // A compiler-cached lambda may have a shared target, but cannot capture per-property state.
-        Assert.AreSame(enabled.GetValue.Target, enabled.SetValue.Target);
+        Assert.IsNull(enabled.GetValue.Target);
+        Assert.IsNull(enabled.SetValue.Target);
         var visual = new TextBlock("ready");
         enabled.SetValue(visual, false);
         Assert.AreEqual(false, enabled.GetValue(visual));
@@ -61,11 +61,10 @@ public sealed class DesignerCatalogTests
         Assert.IsFalse(property.GetTypedValue(visual));
         Assert.AreEqual(false, property.GetValue(visual));
 
-        var get = property.GetTypedValue;
-        for (var i = 0; i < 10_000; i++) _ = get(visual);
+        for (var i = 0; i < 10_000; i++) _ = property.GetTypedValue(visual);
         var before = GC.GetAllocatedBytesForCurrentThread();
         var result = false;
-        for (var i = 0; i < 100_000; i++) result |= get(visual);
+        for (var i = 0; i < 100_000; i++) result |= property.GetTypedValue(visual);
         var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
 
         Assert.IsFalse(result);
