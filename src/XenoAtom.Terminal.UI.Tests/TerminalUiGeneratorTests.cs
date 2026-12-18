@@ -49,7 +49,7 @@ public sealed class TerminalUiGeneratorTests
 
         var changedControl = CSharpSyntaxTree.ParseText(declarations.ToString().Replace("int Value", "bool Value"), parseOptions);
         driver = driver.RunGenerators(compilation.ReplaceSyntaxTree(declarations, changedControl));
-        Assert.Contains("DesignerValueProperty<bool>", GetCatalog(driver));
+        Assert.Contains("DesignerProperty<bool>", GetCatalog(driver));
 
         static string GetCatalog(GeneratorDriver driver) => driver.GetRunResult().Results.Single().GeneratedSources
             .Single(source => source.HintName == "DesignerControlCatalog.g.cs").SourceText.ToString();
@@ -84,7 +84,9 @@ public sealed class TerminalUiGeneratorTests
         driver = driver.RunGenerators(compilation);
         var catalog = driver.GetRunResult().Results.Single().GeneratedSources.Single(source => source.HintName == "DesignerControlCatalog.g.cs").SourceText.ToString();
         Assert.Contains("Property_Value", catalog);
-        Assert.IsTrue(driver.GetRunResult().Diagnostics.Any(diagnostic => diagnostic.Id == "XATUI009"));
+        var registrationDiagnostic = driver.GetRunResult().Diagnostics.Single(diagnostic => diagnostic.Id == "XATUI009");
+        Assert.Contains("XenoAtom.Terminal.UI.Controls.Unregistered", registrationDiagnostic.GetMessage());
+        Assert.Contains("DesignerCatalogEmitter.DescribeType", registrationDiagnostic.GetMessage());
         Assert.DoesNotContain("new global::XenoAtom.Terminal.UI.Controls.Probe()", catalog);
         driver = driver.RunGenerators(compilation.WithAssemblyName("Consumer"));
         Assert.IsFalse(driver.GetRunResult().Results.Single().GeneratedSources.Any(source => source.HintName == "DesignerControlCatalog.g.cs"));

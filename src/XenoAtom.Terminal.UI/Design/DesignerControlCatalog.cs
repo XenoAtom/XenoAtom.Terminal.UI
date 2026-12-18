@@ -32,14 +32,15 @@ public abstract class DesignerProperty
     /// <summary>Writes the property on a compatible visual.</summary>
     /// <param name="visual">The compatible visual to update.</param>
     /// <param name="value">The new property value.</param>
+    /// <exception cref="ArgumentNullException">The value is null and the property has a non-nullable value type.</exception>
     public abstract void SetValue(Visual visual, object? value);
 }
 
 /// <summary>Exposes typed property accessors without boxing value types.</summary>
 /// <typeparam name="T">The property type.</typeparam>
-public abstract class DesignerValueProperty<T> : DesignerProperty
+public abstract class DesignerProperty<T> : DesignerProperty
 {
-    internal DesignerValueProperty(string name) : base(name, typeof(T))
+    internal DesignerProperty(string name) : base(name, typeof(T))
     {
     }
 
@@ -47,7 +48,14 @@ public abstract class DesignerValueProperty<T> : DesignerProperty
     public sealed override object? GetValue(Visual visual) => GetTypedValue(visual);
 
     /// <inheritdoc />
-    public sealed override void SetValue(Visual visual, object? value) => SetTypedValue(visual, (T)value!);
+    public sealed override void SetValue(Visual visual, object? value)
+    {
+        if (value is null && default(T) is not null)
+        {
+            throw new ArgumentNullException(nameof(value), $"Property '{Name}' of type {typeof(T)} does not accept null.");
+        }
+        SetTypedValue(visual, (T)value!);
+    }
 
     /// <summary>Reads the property from a compatible visual.</summary>
     /// <param name="visual">The compatible visual to read.</param>

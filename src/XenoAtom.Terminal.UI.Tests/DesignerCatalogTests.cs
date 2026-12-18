@@ -50,10 +50,33 @@ public sealed class DesignerCatalogTests
     }
 
     [TestMethod]
+    public void DesignerCatalog_RejectsNullForNonNullableValueProperties()
+    {
+        var visual = new TextBlock("ready");
+        var enabled = DesignerControlCatalog.Find(typeof(TextBlock))!.Properties.Single(p => p.Name == nameof(Visual.IsEnabled));
+        var exception = Assert.ThrowsExactly<ArgumentNullException>(() => enabled.SetValue(visual, null));
+        Assert.AreEqual("value", exception.ParamName);
+        Assert.Contains(nameof(Visual.IsEnabled), exception.Message);
+        Assert.IsTrue(visual.IsEnabled);
+
+        var chart = new LineChart();
+        var minimum = DesignerControlCatalog.Find(typeof(LineChart))!.Properties.Single(p => p.Name == nameof(LineChart.Minimum));
+        minimum.SetValue(chart, 5.0);
+        minimum.SetValue(chart, null);
+        Assert.IsNull(minimum.GetValue(chart));
+
+        var placeholder = new Placeholder();
+        var text = DesignerControlCatalog.Find(typeof(Placeholder))!.Properties.Single(p => p.Name == nameof(Placeholder.Text));
+        text.SetValue(placeholder, "before");
+        text.SetValue(placeholder, null);
+        Assert.IsNull(text.GetValue(placeholder));
+    }
+
+    [TestMethod]
     public void DesignerCatalog_TypedValueAccessDoesNotBox()
     {
         var entry = DesignerControlCatalog.Find(typeof(TextBlock))!;
-        var property = (DesignerValueProperty<bool>)entry.Properties.Single(p => p.Name == nameof(Visual.IsEnabled));
+        var property = (DesignerProperty<bool>)entry.Properties.Single(p => p.Name == nameof(Visual.IsEnabled));
         var visual = new TextBlock("ready");
         property.SetTypedValue(visual, false);
         Assert.IsFalse(property.GetTypedValue(visual));

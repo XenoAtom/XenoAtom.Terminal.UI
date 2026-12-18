@@ -19,7 +19,7 @@ internal static class DesignerCatalogEmitter
 
     private static readonly DiagnosticDescriptor MissingGenericRegistration = new(
         "XATUI009", "Missing designer generic registration",
-        "The generic control '{0}' has no designer registration", "XenoAtom.Terminal.UI.SourceGen",
+        "The generic control '{0}' has no designer registration. Add a representative type argument in DesignerCatalogEmitter.DescribeType.", "XenoAtom.Terminal.UI.SourceGen",
         DiagnosticSeverity.Warning, isEnabledByDefault: true);
 
     public static ImmutableArray<Entry> Describe(Compilation compilation, System.Threading.CancellationToken cancellationToken)
@@ -216,7 +216,7 @@ internal static class DesignerCatalogEmitter
             var writeAccess = "((" + GetSetter(prop)!.ContainingType.ToDisplayString(Qualified) + ")visual).@" + prop.Name;
             source.AppendLine()
                 .Append("        private sealed class Property_").Append(prop.Name)
-                .Append("() : DesignerValueProperty<").Append(valueType).Append(">(\"").Append(prop.Name)
+                .Append("() : DesignerProperty<").Append(valueType).Append(">(\"").Append(prop.Name)
                 .AppendLine("\")")
                 .AppendLine("        {")
                 .Append("            public override ").Append(valueType).Append(" GetTypedValue(Visual visual) => ").Append(access).AppendLine(";")
