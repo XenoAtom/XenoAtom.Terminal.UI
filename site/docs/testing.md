@@ -108,7 +108,7 @@ var hasForeground = cell.Style.TryGetForeground(out var foreground);
 var isContinuation = cell.IsWideContinuation; // second cell of a two-cell glyph
 ```
 
-For live rendering, obtain the borrowed `ReadOnlyCellBuffer` from `app.Screen`, reuse a `TerminalGlyphCell[]` and call `screen.CopyRow(y, row)`. The test driver uses the same rendering operations.
+For live rendering, obtain the borrowed `ReadOnlyCellBuffer` from `app.Screen`, reuse a `TerminalGlyphCell[]` and call `screen.CopyRow(y, row)`. The test driver uses the same rendering operations. Reacquire `app.Screen` after every render pass or resize. Previous views throw on access.
 Single Unicode scalars remain `Rune` values, including supplementary-plane characters.
 A stored grapheme reuses its existing string. A width of zero marks the continuation of a
 wide glyph. The destination must be at least as wide as the screen. Read `app.FrameVersion` (or `driver.Screen.FrameVersion` in tests)

@@ -149,6 +149,6 @@ This usually means you are spending time rendering clipped or unchanged regions.
 
 ## Frame inspection and diagnostics
 
-Hosted renderers can read the borrowed `ReadOnlyCellBuffer` returned by `app.Screen` on the UI thread between render passes. The view verifies UI-thread access on every read. Reacquire the view after rendering or resizing. A standalone `CellBuffer` exposes the same operations through `AsReadOnly()`. Reuse an array of `TerminalGlyphCell` values to copy rows without allocating strings for individual Unicode scalars. `app.FrameVersion` advances with render passes, including changes to the cursor.
+Hosted renderers can read the borrowed `ReadOnlyCellBuffer` returned by `app.Screen` on the UI thread between render passes. The view verifies UI-thread access and the frame version on every read. Views from earlier render passes throw on access, so reacquire after rendering or resizing. A standalone `CellBuffer` exposes the same operations through `AsReadOnly()`. Reuse an array of `TerminalGlyphCell` values to copy rows without allocating strings for individual Unicode scalars. `app.FrameVersion` advances with render passes, including changes to the cursor.
 
 Call `app.SetFrameDiagnosticsEnabled(true)` to collect counters without displaying the overlay, and `app.GetFrameDiagnostics()` to read the last completed frame. The overlay also enables collection while visible. Use `app.SetNativeDebugOverlayVisible(bool)` to control the built-in overlay programmatically. These methods must be called on the app's UI thread.

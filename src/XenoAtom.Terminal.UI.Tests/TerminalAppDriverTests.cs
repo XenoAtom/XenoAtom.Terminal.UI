@@ -161,6 +161,30 @@ public sealed class TerminalAppDriverTests
     }
 
     [TestMethod]
+    public void LiveScreen_RejectsViewsFromPreviousRenderPasses()
+    {
+        using var terminal = CreateTerminal(24, 4);
+        var app = CreateApp(new TextBlock("Hello"), terminal);
+        using var driver = new TerminalAppDriver(app);
+        driver.Start();
+        driver.Tick();
+
+        var first = app.Screen;
+        app.RequestFullRender();
+        driver.Tick();
+        var exception = Assert.ThrowsExactly<InvalidOperationException>(() => _ = first.Width);
+        Assert.Contains("stale", exception.Message);
+        Assert.AreEqual(24, app.Screen.Width);
+        Assert.AreEqual(24, driver.Screen.Width);
+
+        var second = app.Screen;
+        driver.Resize(30, 6);
+        Assert.ThrowsExactly<InvalidOperationException>(() => second.GetCell(0, 0));
+        Assert.AreEqual(30, app.Screen.Width);
+        Assert.AreEqual(30, driver.Screen.Width);
+    }
+
+    [TestMethod]
     public void Screen_CopyRow_DoesNotAllocateAfterWarmup()
     {
         using var terminal = CreateTerminal(160, 50);
