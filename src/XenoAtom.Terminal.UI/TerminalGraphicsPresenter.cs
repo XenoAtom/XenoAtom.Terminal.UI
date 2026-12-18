@@ -96,6 +96,29 @@ public sealed class TerminalGraphicsPresentContext
     /// Gets the text-scene render mode for the frame.
     /// </summary>
     public TerminalGraphicsTextFrameKind TextFrameKind { get; }
+
+    /// <summary>Whether the fullscreen text renderer will clear the terminal before painting this frame.</summary>
+    public bool WillClearTextScreen { get; internal init; }
+
+    internal Hosting.FullscreenHost? TextInvalidationHost { get; set; }
+
+    /// <summary>
+    /// Forces the fullscreen text renderer to repaint cells in the old graphics footprint.
+    /// Call this from HasPendingOutput, before the text diff runs.
+    /// </summary>
+    /// <param name="area">Root-relative cell rectangle previously occupied by graphics.</param>
+    /// <returns>True during fullscreen HasPendingOutput; false in inline mode or outside that callback.</returns>
+    /// <exception cref="InvalidOperationException">Called outside the UI thread.</exception>
+    public bool InvalidateText(Rectangle area)
+    {
+        App.VerifyAccess();
+        if (TextInvalidationHost is not { } host)
+        {
+            return false;
+        }
+        host.InvalidatePreviousCells(area);
+        return true;
+    }
 }
 
 /// <summary>

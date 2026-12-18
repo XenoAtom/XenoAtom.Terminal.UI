@@ -24,6 +24,10 @@ public sealed class TooltipTests
         var screen = new AnsiTestScreen(30, 10);
         screen.Apply(driver.Backend.GetOutText());
         StringAssert.Contains(screen.GetText(), "Tooltip text");
+        var overlay = driver.App.Root.EnumerateVisualsDepthFirst()
+            .OfType<Rendering.IPaintedBoundsProvider>().Single();
+        Assert.IsGreaterThan(0, overlay.PaintedBounds.Width);
+        Assert.IsLessThan(30, overlay.PaintedBounds.Width);
         Assert.AreEqual(long.MaxValue, ((Animation.IAnimatedVisual)tooltip).NextAnimationTick);
         var nextTick = typeof(TerminalApp).GetField("_nextAnimationTick", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
         Assert.AreEqual(long.MaxValue, (long)nextTick.GetValue(driver.App)!, "An idle tooltip must let the app sleep.");
