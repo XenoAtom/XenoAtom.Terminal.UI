@@ -71,16 +71,40 @@ public sealed class GraphicsRepaintTests
         Assert.DoesNotContain("\x1b[2J", output.ToString());
     }
 
+    [TestMethod]
+    [DataRow(TerminalHostKind.Fullscreen)]
+    [DataRow(TerminalHostKind.Inline)]
+    public void GraphicsPresenter_ReportsClearAndInvalidationByHost(TerminalHostKind hostKind)
+    {
+        using var terminal = new TerminalInstance(new VirtualTerminalBackend(TextWriter.Null, TextWriter.Null, new TerminalSize(40, 10)));
+        using var presenter = new RepairPresenter(0) { Repair = true };
+        var app = new TerminalApp(new TextBlock("Text"), terminal, new TerminalAppOptions { HostKind = hostKind, GraphicsPresenter = presenter });
+        using var driver = new TerminalAppDriver(app);
+        driver.Start();
+        driver.Tick();
+        var fullscreen = hostKind == TerminalHostKind.Fullscreen;
+        Assert.AreEqual(fullscreen, presenter.WillClearTextScreen);
+        Assert.AreEqual(fullscreen, presenter.Invalidated);
+        Assert.IsFalse(presenter.InvalidatedDuringOutput);
+        app.RequestGraphicsRender();
+        driver.Tick();
+        Assert.IsFalse(presenter.WillClearTextScreen);
+        driver.Resize(50, 12);
+        Assert.AreEqual(fullscreen, presenter.WillClearTextScreen);
+    }
+
     private sealed class RepairPresenter(int damagedColumn) : IBufferedTerminalGraphicsPresenter
     {
         public bool Repair { get; set; }
         public int? SecondColumn { get; init; }
         public bool Invalidated { get; private set; }
+        public bool WillClearTextScreen { get; private set; }
         public bool InvalidatedDuringOutput { get; private set; }
         public TerminalGraphicsCapabilities Capabilities { get; } = new();
 
         public bool HasPendingOutput(GraphicsCommandBuffer current, TerminalGraphicsPresentContext context)
         {
+            WillClearTextScreen = context.WillClearTextScreen;
             if (!Repair)
             {
                 return false;

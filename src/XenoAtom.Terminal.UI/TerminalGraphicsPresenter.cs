@@ -106,6 +106,9 @@ public sealed class TerminalGraphicsPresentContext
     /// Forces the fullscreen text renderer to repaint cells in the old graphics footprint.
     /// Call this from HasPendingOutput, before the text diff runs.
     /// </summary>
+    /// <param name="area">Root-relative cell rectangle previously occupied by graphics.</param>
+    /// <returns>True during fullscreen HasPendingOutput; false in inline mode or outside that callback.</returns>
+    /// <exception cref="InvalidOperationException">Called outside the UI thread.</exception>
     public bool InvalidateText(Rectangle area)
     {
         App.VerifyAccess();

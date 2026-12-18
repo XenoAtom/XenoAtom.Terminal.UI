@@ -2,7 +2,9 @@
 // Licensed under the BSD-Clause 2 license.
 // See license.txt file in the project root for full license information.
 
-namespace XenoAtom.Terminal.UI.Geometry;
+using XenoAtom.Terminal.UI.Geometry;
+
+namespace XenoAtom.Terminal.UI.Rendering;
 
 /// <summary>Provides the arranged region painted by an overlay with a larger layout footprint.</summary>
 public interface IPaintedBoundsProvider

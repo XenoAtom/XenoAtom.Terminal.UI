@@ -211,6 +211,11 @@ public sealed class CellBufferDiffRenderer : IDisposable
                 }
 
                 BeginOutput();
+                if (currentHyperlink != 0)
+                {
+                    writer.EndLink();
+                    currentHyperlink = 0;
+                }
                 writer.CursorPosition(y + 1, firstChanged + 1);
 
                 var xPos = firstChanged;

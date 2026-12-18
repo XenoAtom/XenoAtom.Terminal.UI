@@ -2115,9 +2115,15 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
             CollectGraphicsCommands(viewportBounds, metrics);
             var textRepaintBounds = GetTextRepaintBounds(sceneRenderMode, viewportBounds, dirtyRect);
             var graphicsViewportBounds = new Rectangle(0, _inlineHost!.LiveRegionTopRow.GetValueOrDefault(), width, buffer.Height);
-            var graphicsContext = CreateGraphicsPresentContext(graphicsViewportBounds, TerminalHostKind.Inline, sceneRenderMode, textRepaintBounds);
+            var graphicsContext = _options.GraphicsPresenter is null
+                ? null
+                : CreateGraphicsPresentContext(graphicsViewportBounds, TerminalHostKind.Inline, sceneRenderMode, textRepaintBounds);
             var bufferedGraphicsPresenter = _options.GraphicsPresenter as IBufferedTerminalGraphicsPresenter;
-            var hasGraphicsFrameOutput = HasPendingGraphicsOutput(bufferedGraphicsPresenter, graphicsContext, metrics);
+            var hasGraphicsFrameOutput = bufferedGraphicsPresenter is not null &&
+                HasPendingGraphicsOutput(bufferedGraphicsPresenter, graphicsContext!, metrics);
+            var appendGraphics = hasGraphicsFrameOutput
+                ? CreateGraphicsFrameWriter(bufferedGraphicsPresenter!, graphicsContext!, metrics)
+                : null;
 
             var overlayComposited = _debugOverlayVisible && ComposeDebugOverlay(buffer, metrics);
             try
@@ -2125,7 +2131,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
                 if (metrics is not null)
                 {
                     var t0 = Stopwatch.GetTimestamp();
-                    _inlineHost.Render(buffer, wantsCursor, cursorX, cursorY, hasGraphicsFrameOutput, writer => PresentGraphicsCommands(bufferedGraphicsPresenter!, graphicsContext, writer, metrics));
+                    _inlineHost.Render(buffer, wantsCursor, cursorX, cursorY, hasGraphicsFrameOutput, appendGraphics);
                     if (graphicsContext is not null && bufferedGraphicsPresenter is null)
                     {
                         PresentGraphicsCommands(graphicsContext, metrics);
@@ -2135,7 +2141,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
                 }
                 else
                 {
-                    _inlineHost.Render(buffer, wantsCursor, cursorX, cursorY, hasGraphicsFrameOutput, writer => PresentGraphicsCommands(bufferedGraphicsPresenter!, graphicsContext, writer, metrics: null));
+                    _inlineHost.Render(buffer, wantsCursor, cursorX, cursorY, hasGraphicsFrameOutput, appendGraphics);
                     if (graphicsContext is not null && bufferedGraphicsPresenter is null)
                     {
                         PresentGraphicsCommands(graphicsContext, metrics: null);

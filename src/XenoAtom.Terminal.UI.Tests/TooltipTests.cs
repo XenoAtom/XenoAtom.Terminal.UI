@@ -25,7 +25,7 @@ public sealed class TooltipTests
         screen.Apply(driver.Backend.GetOutText());
         StringAssert.Contains(screen.GetText(), "Tooltip text");
         var overlay = driver.App.Root.EnumerateVisualsDepthFirst()
-            .OfType<Geometry.IPaintedBoundsProvider>().Single();
+            .OfType<Rendering.IPaintedBoundsProvider>().Single();
         Assert.IsGreaterThan(0, overlay.PaintedBounds.Width);
         Assert.IsLessThan(30, overlay.PaintedBounds.Width);
         Assert.AreEqual(long.MaxValue, ((Animation.IAnimatedVisual)tooltip).NextAnimationTick);

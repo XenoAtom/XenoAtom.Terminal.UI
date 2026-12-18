@@ -373,3 +373,7 @@ Guidelines:
 - [Binding](binding.md)
 - [Layout](layout.md)
 - [Styling](styling.md)
+
+## Graphics repaint and painted bounds
+
+A buffered graphics presenter can call `context.InvalidateText(area)` during `HasPendingOutput` to repair text under its previous graphics footprint in fullscreen mode. This returns false in inline mode or outside that callback. Call it on the UI thread. `WillClearTextScreen` indicates that the fullscreen host will clear its text screen before painting. Overlays implementing `IPaintedBoundsProvider` report the actual painted region in arranged visual coordinates when it differs from their layout footprint.
