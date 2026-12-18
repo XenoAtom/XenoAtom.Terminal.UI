@@ -1,3 +1,7 @@
+---
+title: Testing
+---
+
 # Testing
 
 XenoAtom.Terminal.UI apps can be tested without a terminal: build the app over an in-memory terminal, drive it frame by frame from the test thread, inject input through the same terminal events a real terminal produces, control time, and read what was rendered cell by cell.
@@ -104,10 +108,10 @@ var hasForeground = cell.Style.TryGetForeground(out var foreground);
 var isContinuation = cell.IsWideContinuation; // second cell of a two-cell glyph
 ```
 
-For live rendering, reuse a `TerminalGlyphCell[]` and call `screen.CopyRow(y, row)`.
+For live rendering, obtain the borrowed `ReadOnlyCellBuffer` from `app.Screen`, reuse a `TerminalGlyphCell[]` and call `screen.CopyRow(y, row)`. The test driver uses the same rendering operations.
 Single Unicode scalars remain `Rune` values, including supplementary-plane characters.
 A stored grapheme reuses its existing string. A width of zero marks the continuation of a
-wide glyph. The destination must be at least as wide as the screen. Read `FrameVersion`
+wide glyph. The destination must be at least as wide as the screen. Read `app.FrameVersion` (or `driver.Screen.FrameVersion` in tests)
 to skip capture when there has been no new render pass. It can change even when cells
 are identical. Read cursor state separately from the focused visual's `ICursorProvider`.
 

@@ -34,6 +34,21 @@ public sealed class FrameDiagnosticsTests
         Assert.IsGreaterThan(completed.Frame, app.GetFrameDiagnostics().Frame);
     }
 
+    [TestMethod]
+    public void FrameDiagnostics_OverlayAloneCollectsAndExposesLiveScreen()
+    {
+        using var terminal = new TerminalInstance(new VirtualTerminalBackend(TextWriter.Null, TextWriter.Null, new TerminalSize(40, 10)));
+        var app = new TerminalApp(new TextBlock("Live"), terminal, new TerminalAppOptions { HostKind = TerminalHostKind.Fullscreen });
+        using var driver = new TerminalAppDriver(app);
+        driver.Start();
+        app.SetNativeDebugOverlayVisible(true);
+        driver.Tick();
+        Assert.AreEqual(app.Screen.GetText(), driver.Screen.GetText());
+        Assert.AreEqual(app.FrameVersion, app.GetFrameDiagnostics().Frame);
+        app.SetNativeDebugOverlayVisible(false);
+        Assert.AreEqual(default(TerminalFrameDiagnostics), app.GetFrameDiagnostics());
+    }
+
     private sealed class Sampler : Visual
     {
         internal TerminalFrameDiagnostics Observed { get; private set; }

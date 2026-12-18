@@ -63,7 +63,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
     private bool _frameDiagnosticsEnabled;
     private TerminalFrameDiagnostics _completedFrameDiagnostics;
     private DebugOverlayMetrics? _debugOverlayMetrics;
-    private int _renderFrameIndex;
+    private long _renderFrameIndex;
     private Task? _runTask;
     private CellBuffer? _renderBuffer;
     private readonly CellBufferRegionSnapshot _debugOverlaySnapshot = new();
@@ -168,9 +168,9 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
     /// </summary>
     internal CellBuffer? LastRenderBuffer => _renderBuffer;
 
-    internal int RenderFrameIndex => _renderFrameIndex;
-
-    /// <summary>Collects timing and diff counters independently of the built-in overlay.</summary>
+    /// <summary>Enables collection of timing and diff counters without showing the built-in overlay.</summary>
+    /// <param name="enabled">Whether to collect diagnostics. The overlay collects diagnostics whenever visible.</param>
+    /// <exception cref="InvalidOperationException">Called outside the UI thread.</exception>
     public void SetFrameDiagnosticsEnabled(bool enabled)
     {
         VerifyAccess();
@@ -179,6 +179,8 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
     }
 
     /// <summary>Shows or hides the built-in overlay.</summary>
+    /// <param name="visible">Whether the overlay should be visible.</param>
+    /// <exception cref="InvalidOperationException">Called outside the UI thread.</exception>
     public void SetNativeDebugOverlayVisible(bool visible)
     {
         VerifyAccess();
@@ -192,6 +194,8 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
     }
 
     /// <summary>Returns the last completed frame's counters and overlay bounds.</summary>
+    /// <returns>The collected diagnostics, or the default value before collection completes or when both diagnostics and overlay are disabled.</returns>
+    /// <exception cref="InvalidOperationException">Called outside the UI thread.</exception>
     public TerminalFrameDiagnostics GetFrameDiagnostics()
     {
         VerifyAccess();
@@ -2346,7 +2350,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
             _terminal,
             hostKind,
             viewportBounds,
-            _renderFrameIndex,
+            unchecked((int)_renderFrameIndex),
             textRepaintBounds,
             ToGraphicsTextFrameKind(sceneRenderMode));
 

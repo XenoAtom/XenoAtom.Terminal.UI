@@ -100,26 +100,100 @@ public sealed class TerminalAppDriverTests
     }
 
     [TestMethod]
+    public void LiveScreen_BorrowsCellBufferAndSharesTestingView()
+    {
+        using var terminal = CreateTerminal(24, 4);
+        var app = CreateApp(new TextBlock("A界e\u0301👩‍💻"), terminal);
+        using var driver = new TerminalAppDriver(app);
+        Assert.ThrowsExactly<InvalidOperationException>(() => _ = app.Screen.Width);
+        Assert.ThrowsExactly<InvalidOperationException>(() => _ = default(Rendering.ReadOnlyCellBuffer).Width);
+        driver.Start();
+        driver.Tick();
+
+        var frame = app.Screen;
+        Assert.AreEqual(driver.Screen.GetText(), frame.GetText());
+        Assert.AreEqual(driver.Screen.GetLine(0), frame.GetLine(0));
+        Assert.AreEqual(driver.Screen.FrameVersion, app.FrameVersion);
+        var row = new TerminalGlyphCell[frame.Width];
+        frame.CopyRow(0, row);
+        for (var x = 0; x < row.Length; x++)
+        {
+            Assert.AreEqual(row[x], frame.GetCell(x, 0));
+            Assert.AreEqual(driver.Screen[x, 0].Text, row[x].Grapheme ?? row[x].Rune.ToString());
+        }
+        var buffer = new Rendering.CellBuffer(24, 4);
+        buffer.WriteText(0, 0, "A界e\u0301👩‍💻", default);
+        buffer.AsReadOnly().CopyRow(0, row);
+        Assert.AreEqual(2, row[1].Width);
+        Assert.AreEqual(0, row[2].Width);
+        Assert.AreEqual("e\u0301", row[3].Grapheme);
+        Assert.AreEqual("👩‍💻", row[4].Grapheme);
+        Assert.AreEqual(frame.GetLine(0), buffer.GetLine(0));
+        Assert.AreEqual(frame.GetText(), buffer.GetText());
+        Exception? error = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                frame.CopyRow(0, row);
+            }
+            catch (Exception exception)
+            {
+                error = exception;
+            }
+        });
+        thread.Start();
+        thread.Join();
+        Assert.IsInstanceOfType<InvalidOperationException>(error);
+
+        // A standalone buffer has no app dispatcher owner.
+        var standalone = buffer.AsReadOnly();
+        string? text = null;
+        var reader = new Thread(() => text = standalone.GetLine(0));
+        reader.Start();
+        reader.Join();
+        Assert.AreEqual(buffer.GetLine(0), text);
+        var version = app.FrameVersion;
+        driver.Resize(30, 6);
+        Assert.AreEqual(30, app.Screen.Width);
+        Assert.AreEqual(6, app.Screen.Height);
+        Assert.AreNotEqual(version, app.FrameVersion);
+    }
+
+    [TestMethod]
     public void Screen_CopyRow_DoesNotAllocateAfterWarmup()
     {
         using var terminal = CreateTerminal(160, 50);
         var content = new VStack([.. Enumerable.Range(0, 50).Select(_ => new TextBlock(new string('A', 160)))]);
-        using var driver = new TerminalAppDriver(CreateApp(content, terminal));
+        var app = CreateApp(content, terminal);
+        using var driver = new TerminalAppDriver(app);
         driver.Start();
         driver.Tick();
-        var screen = driver.Screen;
         var row = new TerminalGlyphCell[160];
-        Scan(screen, row);
-        Scan(screen, row);
+        Scan(app, row);
+        ScanTestingView(driver.Screen, row);
 
         var before = GC.GetAllocatedBytesForCurrentThread();
-        Scan(screen, row);
+        Scan(app, row);
+        ScanTestingView(driver.Screen, row);
         var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
 
         Assert.AreEqual(0L, allocated);
         Assert.AreEqual((int)'A', row[0].Rune.Value);
 
-        static void Scan(TerminalScreen screen, TerminalGlyphCell[] row)
+        static void Scan(TerminalApp app, TerminalGlyphCell[] row)
+        {
+            for (var frame = 0; frame < 100; frame++)
+            {
+                var screen = app.Screen;
+                for (var y = 0; y < 50; y++)
+                {
+                    screen.CopyRow(y, row);
+                }
+            }
+        }
+
+        static void ScanTestingView(TerminalScreen screen, TerminalGlyphCell[] row)
         {
             for (var frame = 0; frame < 100; frame++)
             {
