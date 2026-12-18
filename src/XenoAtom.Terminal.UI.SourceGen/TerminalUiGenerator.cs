@@ -27,6 +27,11 @@ public sealed partial class TerminalUiGenerator : IIncrementalGenerator
 
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
+        var designerEntries = context.CompilationProvider
+            .SelectMany(static (compilation, token) => DesignerCatalogEmitter.Describe(compilation, token));
+        context.RegisterSourceOutput(designerEntries.Collect().WithTrackingName("DesignerCatalogInputs"), static (spc, entries) =>
+            DesignerCatalogEmitter.Emit(spc, entries));
+
         var bindableProperties = context.SyntaxProvider
             .ForAttributeWithMetadataName(
                 BindableAttributeMetadataName,
@@ -446,17 +451,7 @@ public sealed partial class TerminalUiGenerator : IIncrementalGenerator
                     continue;
                 }
 
-                foreach (var named in attribute.NamedArguments)
-                {
-                    if (!string.Equals(named.Key, "NoVisualAttach", StringComparison.Ordinal))
-                    {
-                        continue;
-                    }
-
-                    return named.Value.Value is bool b && b;
-                }
-
-                return false;
+                return HasNoVisualAttach(attribute);
             }
 
             return false;
@@ -533,7 +528,10 @@ public sealed partial class TerminalUiGenerator : IIncrementalGenerator
         return IsOrInheritsFrom(type, visualType);
     }
 
-    private static bool IsOrInheritsFrom(ITypeSymbol type, INamedTypeSymbol baseType)
+    internal static bool HasNoVisualAttach(AttributeData attribute) =>
+        attribute.NamedArguments.Any(argument => argument.Key == "NoVisualAttach" && argument.Value.Value is true);
+
+    internal static bool IsOrInheritsFrom(ITypeSymbol type, INamedTypeSymbol baseType)
     {
         if (SymbolEqualityComparer.Default.Equals(type, baseType))
         {
