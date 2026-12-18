@@ -17,6 +17,38 @@ namespace XenoAtom.Terminal.UI.Tests;
 [TestClass]
 public sealed class TerminalAppDriverTests
 {
+    [TestMethod]
+    public void Screen_CopyRowReportsOccupiedWidthForClippedWideCells()
+    {
+        using var terminal = CreateTerminal(10, 4);
+        var app = CreateApp(new ClippedWideCells(), terminal);
+        using var driver = new TerminalAppDriver(app);
+        driver.Start();
+        driver.Tick();
+
+        var row = new TerminalGlyphCell[driver.Screen.Width];
+        driver.Screen.CopyRow(0, row);
+        Assert.AreEqual("界", row[0].Rune.ToString());
+        Assert.AreEqual(1, row[0].Width);
+        driver.Screen.CopyRow(1, row);
+        Assert.AreEqual("👩‍💻", row[0].Grapheme);
+        Assert.AreEqual(1, row[0].Width);
+    }
+
+    private sealed class ClippedWideCells : Visual
+    {
+        protected override SizeHints MeasureCore(in LayoutConstraints constraints) =>
+            SizeHints.Fixed(constraints.Clamp(new Size(10, 4)));
+
+        protected override void RenderOverride(Rendering.CellBuffer buffer)
+        {
+            buffer.PushClip(new Rectangle(0, 0, 1, 2));
+            buffer.SetCell(0, 0, new System.Text.Rune(0x754C), default);
+            buffer.WriteText(0, 1, "👩‍💻", default);
+            buffer.PopClip();
+        }
+    }
+
     // Running-mode tests end on this cap if a regression keeps the loop from calling back or returning.
     private static readonly TimeSpan RunCap = TimeSpan.FromSeconds(30);
 
@@ -38,6 +70,205 @@ public sealed class TerminalAppDriverTests
         Assert.AreEqual("H", screen[0, 0].Text);
         Assert.AreEqual(" ", screen[5, 0].Text);
         Assert.IsFalse(screen[0, 0].IsWideContinuation);
+    }
+
+    [TestMethod]
+    public void Screen_CopyRow_PreservesUnicodeWidthAndStyle()
+    {
+        using var terminal = CreateTerminal(24, 4);
+        var app = CreateApp(new Markup("[bold red]A界e\u0301👩‍💻[/]"), terminal);
+        using var driver = new TerminalAppDriver(app);
+        driver.Start();
+        driver.Tick();
+
+        var screen = driver.Screen;
+        var row = new TerminalGlyphCell[screen.Width + 1];
+        screen.CopyRow(0, row);
+        Assert.AreEqual((int)'A', row[0].Rune.Value);
+        Assert.AreEqual(2, row[1].Width);
+        Assert.AreEqual(0, row[2].Width);
+        Assert.AreEqual("e\u0301", row[3].Grapheme);
+        Assert.AreEqual("👩‍💻", row[4].Grapheme);
+        Assert.AreEqual(default, row[^1]);
+        for (var x = 0; x < screen.Width; x++)
+        {
+            Assert.AreEqual(screen[x, 0].Text, row[x].Grapheme ?? row[x].Rune.ToString());
+            Assert.AreEqual(screen[x, 0].Style, row[x].Style);
+        }
+        Assert.ThrowsExactly<ArgumentException>(() => screen.CopyRow(0, row.AsSpan(0, 1)));
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => screen.CopyRow(-1, row));
+    }
+
+    [TestMethod]
+    public void LiveScreen_BorrowsCellBufferAndSharesTestingView()
+    {
+        using var terminal = CreateTerminal(24, 4);
+        var app = CreateApp(new TextBlock("A界e\u0301👩‍💻"), terminal);
+        using var driver = new TerminalAppDriver(app);
+        Assert.ThrowsExactly<InvalidOperationException>(() => _ = app.Screen.Width);
+        Assert.ThrowsExactly<InvalidOperationException>(() => _ = default(Rendering.ReadOnlyCellBuffer).Width);
+        driver.Start();
+        driver.Tick();
+
+        var frame = app.Screen;
+        Assert.AreEqual(driver.Screen.GetText(), frame.GetText());
+        Assert.AreEqual(driver.Screen.GetLine(0), frame.GetLine(0));
+        Assert.AreEqual(driver.Screen.FrameVersion, app.FrameVersion);
+        var row = new TerminalGlyphCell[frame.Width];
+        frame.CopyRow(0, row);
+        for (var x = 0; x < row.Length; x++)
+        {
+            Assert.AreEqual(row[x], frame.GetCell(x, 0));
+            Assert.AreEqual(driver.Screen[x, 0].Text, row[x].Grapheme ?? row[x].Rune.ToString());
+        }
+        var buffer = new Rendering.CellBuffer(24, 4);
+        buffer.WriteText(0, 0, "A界e\u0301👩‍💻", default);
+        buffer.AsReadOnly().CopyRow(0, row);
+        Assert.AreEqual(2, row[1].Width);
+        Assert.AreEqual(0, row[2].Width);
+        Assert.AreEqual("e\u0301", row[3].Grapheme);
+        Assert.AreEqual("👩‍💻", row[4].Grapheme);
+        Assert.AreEqual(frame.GetLine(0), buffer.GetLine(0));
+        Assert.AreEqual(frame.GetText(), buffer.GetText());
+        Exception? error = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                frame.CopyRow(0, row);
+            }
+            catch (Exception exception)
+            {
+                error = exception;
+            }
+        });
+        thread.Start();
+        thread.Join();
+        Assert.IsInstanceOfType<InvalidOperationException>(error);
+
+        // A standalone buffer has no app dispatcher owner.
+        var standalone = buffer.AsReadOnly();
+        string? text = null;
+        var reader = new Thread(() => text = standalone.GetLine(0));
+        reader.Start();
+        reader.Join();
+        Assert.AreEqual(buffer.GetLine(0), text);
+        var version = app.FrameVersion;
+        driver.Resize(30, 6);
+        Assert.AreEqual(30, app.Screen.Width);
+        Assert.AreEqual(6, app.Screen.Height);
+        Assert.AreNotEqual(version, app.FrameVersion);
+    }
+
+    [TestMethod]
+    public void LiveScreen_RejectsViewsFromPreviousRenderPasses()
+    {
+        using var terminal = CreateTerminal(24, 4);
+        var app = CreateApp(new TextBlock("Hello"), terminal);
+        using var driver = new TerminalAppDriver(app);
+        driver.Start();
+        driver.Tick();
+
+        var first = app.Screen;
+        app.RequestFullRender();
+        driver.Tick();
+        var exception = Assert.ThrowsExactly<InvalidOperationException>(() => _ = first.Width);
+        Assert.Contains("stale", exception.Message);
+        Assert.AreEqual(24, app.Screen.Width);
+        Assert.AreEqual(24, driver.Screen.Width);
+
+        var second = app.Screen;
+        driver.Resize(30, 6);
+        Assert.ThrowsExactly<InvalidOperationException>(() => second.GetCell(0, 0));
+        Assert.AreEqual(30, app.Screen.Width);
+        Assert.AreEqual(30, driver.Screen.Width);
+    }
+
+    [TestMethod]
+    public void Screen_CopyRow_DoesNotAllocateAfterWarmup()
+    {
+        using var terminal = CreateTerminal(160, 50);
+        var content = new VStack([.. Enumerable.Range(0, 50).Select(_ => new TextBlock(new string('A', 160)))]);
+        var app = CreateApp(content, terminal);
+        using var driver = new TerminalAppDriver(app);
+        driver.Start();
+        driver.Tick();
+        var row = new TerminalGlyphCell[160];
+        Scan(app, row);
+        ScanTestingView(driver.Screen, row);
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        Scan(app, row);
+        ScanTestingView(driver.Screen, row);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.AreEqual(0L, allocated);
+        Assert.AreEqual((int)'A', row[0].Rune.Value);
+
+        static void Scan(TerminalApp app, TerminalGlyphCell[] row)
+        {
+            for (var frame = 0; frame < 100; frame++)
+            {
+                var screen = app.Screen;
+                for (var y = 0; y < 50; y++)
+                {
+                    screen.CopyRow(y, row);
+                }
+            }
+        }
+
+        static void ScanTestingView(TerminalScreen screen, TerminalGlyphCell[] row)
+        {
+            for (var frame = 0; frame < 100; frame++)
+            {
+                for (var y = 0; y < 50; y++)
+                {
+                    screen.CopyRow(y, row);
+                }
+            }
+        }
+    }
+
+    [TestMethod]
+    public void Screen_FrameVersion_AdvancesWhenOnlyTheCaretMoves()
+    {
+        using var terminal = CreateTerminal(20, 5);
+        var textBox = new TextBox("Hello") { CaretIndex = 0 };
+        var app = CreateApp(textBox, terminal);
+        using var driver = new TerminalAppDriver(app);
+        driver.Start();
+        driver.Tick();
+
+        var cursor = (ICursorProvider)textBox;
+        Assert.IsTrue(cursor.TryGetCursorCell(out var beforeX, out var beforeY));
+        var beforeFrame = driver.Screen.FrameVersion;
+        var beforeText = driver.Screen.GetText();
+
+        textBox.CaretIndex = 1;
+        driver.Tick();
+
+        Assert.IsTrue(cursor.TryGetCursorCell(out var afterX, out var afterY));
+        Assert.AreEqual(beforeX + 1, afterX);
+        Assert.AreEqual(beforeY, afterY);
+        Assert.AreEqual(beforeText, driver.Screen.GetText());
+        Assert.IsGreaterThan(beforeFrame, driver.Screen.FrameVersion);
+    }
+
+    [TestMethod]
+    public void Screen_FrameVersion_ChangesAfterResize()
+    {
+        using var terminal = CreateTerminal(20, 5);
+        var app = CreateApp(new TextBlock("Hello"), terminal);
+        using var driver = new TerminalAppDriver(app);
+        driver.Start();
+        driver.Tick();
+
+        var version = driver.Screen.FrameVersion;
+        driver.Resize(30, 7);
+
+        Assert.AreNotEqual(version, driver.Screen.FrameVersion);
+        Assert.AreEqual(30, driver.Screen.Width);
+        Assert.AreEqual(7, driver.Screen.Height);
     }
 
     [TestMethod]
