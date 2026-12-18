@@ -35,7 +35,7 @@ public sealed class DesignerCatalogTests
     }
 
     [TestMethod]
-    public void DesignerCatalog_UsesExplicitGenericClosuresAndCachesPropertyDelegates()
+    public void DesignerCatalog_UsesExplicitGenericClosuresAndPropertyAccessors()
     {
         Assert.IsNotNull(DesignerControlCatalog.Find(typeof(NumberBox<double>)));
         Assert.IsNotNull(DesignerControlCatalog.Find(typeof(Select<string>)));
@@ -44,10 +44,6 @@ public sealed class DesignerCatalogTests
 
         var descriptor = DesignerControlCatalog.Find(typeof(TextBlock))!;
         var enabled = descriptor.Properties.Single(property => property.Name == nameof(Visual.IsEnabled));
-        var get = enabled.GetValue;
-        var set = enabled.SetValue;
-        Assert.AreSame(get, enabled.GetValue);
-        Assert.AreSame(set, enabled.SetValue);
         var visual = new TextBlock("ready");
         enabled.SetValue(visual, false);
         Assert.AreEqual(false, enabled.GetValue(visual));
@@ -71,6 +67,17 @@ public sealed class DesignerCatalogTests
 
         Assert.IsFalse(result);
         Assert.AreEqual(0L, allocated);
+    }
+
+    [TestMethod]
+    public void DesignerCatalog_UsesBindableChildSlotsAndExcludesReferences()
+    {
+        var splitter = DesignerControlCatalog.Find(typeof(HSplitter))!;
+        Assert.IsTrue(splitter.NamedSlots.Any(slot => slot.Name == nameof(HSplitter.First)));
+        Assert.IsTrue(splitter.NamedSlots.Any(slot => slot.Name == nameof(HSplitter.Second)));
+        var popup = DesignerControlCatalog.Find(typeof(Popup))!;
+        Assert.IsTrue(popup.NamedSlots.Any(slot => slot.Name == nameof(Popup.Content)));
+        Assert.IsFalse(popup.NamedSlots.Any(slot => slot.Name == nameof(Popup.Anchor)));
     }
 
     [TestMethod]

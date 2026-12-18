@@ -93,3 +93,7 @@ The `site/docs/specs` folder contains deeper design documents and implementation
 - [UI Loop & Frame Pacing Specs](specs/ui_loop_specs.md)
 - [Specs Index](specs/specs.md)
 - [Original Specs](specs/original_specs.md)
+
+### Designer metadata
+
+`XenoAtom.Terminal.UI.Design.DesignerControlCatalog.Find` exposes generated metadata for built-in visuals, including supported generic constructions. A descriptor can provide a default factory, editable properties, and conventional child attachment operations. Complex composition such as grid cells, tabs, trees, and document items uses the corresponding control APIs. Typed value access avoids boxing through `DesignerValueProperty<T>`. The catalog uses generated code and direct type references rather than reflection. Calling `Find` can retain all registered controls and their factories in trimmed applications.

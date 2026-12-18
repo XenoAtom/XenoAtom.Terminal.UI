@@ -56,6 +56,41 @@ public sealed class TerminalUiGeneratorTests
     }
 
     [TestMethod]
+    public void DesignerCatalog_SkipsConsumersAndResolvesInheritedMembers()
+    {
+        var parseOptions = CSharpParseOptions.Default.WithLanguageVersion(LanguageVersion.Preview);
+        var declarations = CSharpSyntaxTree.ParseText("""
+            namespace XenoAtom.Terminal.UI
+            {
+                public abstract class Visual { }
+                namespace Controls
+                {
+                    public abstract class Base : Visual
+                    {
+                        public virtual int Value { get; set; }
+                        public required int RequiredField;
+                    }
+                    public sealed class Unregistered<T> : Visual { }
+                    public sealed class Probe : Base
+                    {
+                        public override int Value => base.Value;
+                    }
+                }
+            }
+            """, parseOptions);
+        var compilation = CSharpCompilation.Create("XenoAtom.Terminal.UI", [declarations],
+            [MetadataReference.CreateFromFile(typeof(object).Assembly.Location)]);
+        GeneratorDriver driver = CSharpGeneratorDriver.Create([new TerminalUiGenerator().AsSourceGenerator()], parseOptions: parseOptions);
+        driver = driver.RunGenerators(compilation);
+        var catalog = driver.GetRunResult().Results.Single().GeneratedSources.Single(source => source.HintName == "DesignerControlCatalog.g.cs").SourceText.ToString();
+        Assert.Contains("Property_Value", catalog);
+        Assert.IsTrue(driver.GetRunResult().Diagnostics.Any(diagnostic => diagnostic.Id == "XATUI009"));
+        Assert.DoesNotContain("new global::XenoAtom.Terminal.UI.Controls.Probe()", catalog);
+        driver = driver.RunGenerators(compilation.WithAssemblyName("Consumer"));
+        Assert.IsFalse(driver.GetRunResult().Results.Single().GeneratedSources.Any(source => source.HintName == "DesignerControlCatalog.g.cs"));
+    }
+
+    [TestMethod]
     public void Generates_Bindings_And_RoutedEvents()
     {
         const string source = """

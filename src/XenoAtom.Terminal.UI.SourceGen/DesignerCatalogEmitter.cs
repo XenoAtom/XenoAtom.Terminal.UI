@@ -15,18 +15,47 @@ internal static class DesignerCatalogEmitter
 {
     private static readonly SymbolDisplayFormat Qualified = SymbolDisplayFormat.FullyQualifiedFormat;
 
-    internal readonly record struct Entry(string Type, string Source);
+    internal readonly record struct Entry(string Type, string Source, bool MissingRegistration = false);
 
-    public static ImmutableArray<Entry> Describe(GeneratorSyntaxContext context, System.Threading.CancellationToken cancellationToken)
+    private static readonly DiagnosticDescriptor MissingGenericRegistration = new(
+        "XATUI009", "Missing designer generic registration",
+        "The generic control '{0}' has no designer registration", "XenoAtom.Terminal.UI.SourceGen",
+        DiagnosticSeverity.Warning, isEnabledByDefault: true);
+
+    public static ImmutableArray<Entry> Describe(Compilation compilation, System.Threading.CancellationToken cancellationToken)
     {
-        var compilation = context.SemanticModel.Compilation;
         if (compilation.AssemblyName != "XenoAtom.Terminal.UI" ||
-            context.SemanticModel.GetDeclaredSymbol(context.Node, cancellationToken) is not INamedTypeSymbol type ||
             compilation.GetTypeByMetadataName("XenoAtom.Terminal.UI.Visual") is not { } visual)
         {
             return [];
         }
 
+        var entries = ImmutableArray.CreateBuilder<Entry>();
+        foreach (var type in GetTypes(compilation.Assembly.GlobalNamespace))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            entries.AddRange(DescribeType(compilation, type, visual));
+        }
+        return entries.ToImmutable();
+    }
+
+    private static IEnumerable<INamedTypeSymbol> GetTypes(INamespaceSymbol ns)
+    {
+        foreach (var type in ns.GetTypeMembers())
+        {
+            yield return type;
+        }
+        foreach (var child in ns.GetNamespaceMembers())
+        {
+            foreach (var type in GetTypes(child))
+            {
+                yield return type;
+            }
+        }
+    }
+
+    private static ImmutableArray<Entry> DescribeType(Compilation compilation, INamedTypeSymbol type, INamedTypeSymbol visual)
+    {
         if (type.TypeKind == TypeKind.Enum)
         {
             return type.ContainingType is null && type.DeclaredAccessibility == Accessibility.Public && CanUse(type) &&
@@ -41,7 +70,7 @@ internal static class DesignerCatalogEmitter
         }
 
         if (type.ContainingType is not null || type.ContainingNamespace.ToDisplayString() != "XenoAtom.Terminal.UI.Controls" ||
-            type.IsAbstract || type.DeclaredAccessibility != Accessibility.Public || !CanUse(type) || !Inherits(type, visual))
+            type.IsAbstract || type.DeclaredAccessibility != Accessibility.Public || !CanUse(type) || !TerminalUiGenerator.IsOrInheritsFrom(type, visual))
         {
             return [];
         }
@@ -53,7 +82,7 @@ internal static class DesignerCatalogEmitter
 
         if (type.Arity != 1)
         {
-            return [];
+            return [new Entry(type.ToDisplayString(Qualified), string.Empty, true)];
         }
 
         if (type.Name == "EnumSelect")
@@ -70,6 +99,7 @@ internal static class DesignerCatalogEmitter
             return entries.ToImmutable();
         }
 
+        // Register a representative closed type when introducing a new generic control.
         var argument = type.Name switch
         {
             "NumberBox" or "Slider" => SpecialType.System_Double,
@@ -78,7 +108,7 @@ internal static class DesignerCatalogEmitter
             _ => SpecialType.None
         };
         return argument == SpecialType.None
-            ? []
+            ? [new Entry(type.ToDisplayString(Qualified), string.Empty, true)]
             : [DescribeEntry(type.Construct(compilation.GetSpecialType(argument)), visual)];
     }
 
@@ -96,7 +126,11 @@ internal static class DesignerCatalogEmitter
             return;
         }
 
-        var types = entries.Distinct().OrderBy(entry => entry.Type, System.StringComparer.Ordinal).ToArray();
+        foreach (var entry in entries.Where(entry => entry.MissingRegistration).Distinct())
+        {
+            context.ReportDiagnostic(Diagnostic.Create(MissingGenericRegistration, Location.None, entry.Type));
+        }
+        var types = entries.Where(entry => !entry.MissingRegistration).Distinct().OrderBy(entry => entry.Type, System.StringComparer.Ordinal).ToArray();
         var source = new StringBuilder("#nullable enable\nnamespace XenoAtom.Terminal.UI.Design;\n\npublic static partial class DesignerControlCatalog\n{\n");
         source.AppendLine("    private static partial DesignerControl? FindGenerated(global::System.Type type)");
         source.AppendLine("    {");
@@ -123,7 +157,7 @@ internal static class DesignerCatalogEmitter
         source.AppendLine("    {");
         source.Append("        internal static readonly DesignerControl Value = new(typeof(").Append(name).AppendLine("),");
         if (!type.IsAbstract && type.InstanceConstructors.Any(c => c.DeclaredAccessibility == Accessibility.Public && c.Parameters.Length == 0 &&
-            !type.GetMembers().OfType<IPropertySymbol>().Any(p => p.IsRequired)))
+            (!HasRequiredMembers(type) || c.GetAttributes().Any(attribute => attribute.AttributeClass?.ToDisplayString() == "System.Diagnostics.CodeAnalysis.SetsRequiredMembersAttribute"))))
         {
             source.Append("            static () => new ").Append(name).AppendLine("(),");
         }
@@ -134,44 +168,29 @@ internal static class DesignerCatalogEmitter
 
         source.AppendLine("            global::System.Array.AsReadOnly(new DesignerProperty[]");
         source.AppendLine("            {");
-        var editableProperties = properties.Where(p => p.SetMethod?.DeclaredAccessibility == Accessibility.Public &&
-            p.SetMethod.IsInitOnly == false && IsDataType(p.Type)).ToArray();
+        var editableProperties = properties.Where(p => GetSetter(p) is { DeclaredAccessibility: Accessibility.Public, IsInitOnly: false } && IsDataType(p.Type)).ToArray();
         foreach (var prop in editableProperties)
         {
-            var valueType = prop.Type.ToDisplayString(Qualified.WithMiscellaneousOptions(
-                Qualified.MiscellaneousOptions | SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier));
-            var read = "static v => ((" + name + ")v).@" + prop.Name;
-            var write = "static (v, value) => ((" + name + ")v).@" + prop.Name + " = (" + valueType + ")value!";
-            if (prop.Type.IsValueType)
-            {
-                source.Append("                new Property_").Append(prop.Name).AppendLine("(),");
-            }
-            else
-            {
-                source.Append("                new DesignerProperty(\"").Append(prop.Name)
-                    .Append("\", typeof(").Append(prop.Type.ToDisplayString(Qualified)).Append("), ")
-                    .Append(read).Append(", ").Append(write).AppendLine("),");
-            }
+            source.Append("                new Property_").Append(prop.Name).AppendLine("(),");
         }
         source.Append("            })");
         var children = properties.FirstOrDefault(p => p.Name == "Children" &&
-            p.Type.AllInterfaces.Any(i => i.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_ICollection_T &&
-                SymbolEqualityComparer.Default.Equals(i.TypeArguments[0], visual)));
-        var content = properties.FirstOrDefault(p => p.Name == "Content" && p.SetMethod?.DeclaredAccessibility == Accessibility.Public &&
+            p.Type is INamedTypeSymbol list && list.OriginalDefinition.ToDisplayString() == "XenoAtom.Terminal.UI.Collections.VisualList<T>" &&
+            SymbolEqualityComparer.Default.Equals(list.TypeArguments[0], visual));
+        var content = properties.FirstOrDefault(p => p.Name == "Content" && GetSetter(p) is { DeclaredAccessibility: Accessibility.Public, IsInitOnly: false } &&
             SymbolEqualityComparer.Default.Equals(p.Type, visual));
         if (children is not null)
         {
-            source.Append(", \"Children\", static (v, child) => ((global::System.Collections.Generic.ICollection<global::XenoAtom.Terminal.UI.Visual>)((")
-                .Append(name).Append(")v).Children).Add(child)");
+            source.Append(", \"Children\", static (v, child) => ((")
+                .Append(children.ContainingType.ToDisplayString(Qualified)).Append(")v).Children.Add(child)");
         }
         else if (content is not null)
         {
             source.Append(", \"Content\", static (v, child) => ((").Append(name).Append(")v).Content = child");
         }
         source.Append(')');
-        var namedSlots = properties.Where(p => p.SetMethod?.DeclaredAccessibility == Accessibility.Public &&
-            p.SetMethod.IsInitOnly == false && SymbolEqualityComparer.Default.Equals(p.Type, visual) &&
-            IsNamedChildSlot(type.Name, p.Name)).ToArray();
+        var namedSlots = properties.Where(p => GetSetter(p) is { DeclaredAccessibility: Accessibility.Public, IsInitOnly: false } && SymbolEqualityComparer.Default.Equals(p.Type, visual) &&
+            IsNamedChildSlot(type, p)).ToArray();
         if (namedSlots.Length != 0)
         {
             source.AppendLine().AppendLine("        {")
@@ -190,20 +209,45 @@ internal static class DesignerCatalogEmitter
             source.AppendLine("            })").Append("        }");
         }
         source.AppendLine(";");
-        foreach (var prop in editableProperties.Where(static property => property.Type.IsValueType))
+        foreach (var prop in editableProperties)
         {
-            var valueType = prop.Type.ToDisplayString(Qualified);
-            var access = "((" + name + ")visual).@" + prop.Name;
+            var valueType = prop.Type.ToDisplayString(Qualified.WithMiscellaneousOptions(Qualified.MiscellaneousOptions | SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier));
+            var access = "((" + prop.ContainingType.ToDisplayString(Qualified) + ")visual).@" + prop.Name;
+            var writeAccess = "((" + GetSetter(prop)!.ContainingType.ToDisplayString(Qualified) + ")visual).@" + prop.Name;
             source.AppendLine()
                 .Append("        private sealed class Property_").Append(prop.Name)
                 .Append("() : DesignerValueProperty<").Append(valueType).Append(">(\"").Append(prop.Name)
                 .AppendLine("\")")
                 .AppendLine("        {")
                 .Append("            public override ").Append(valueType).Append(" GetTypedValue(Visual visual) => ").Append(access).AppendLine(";")
-                .Append("            public override void SetTypedValue(Visual visual, ").Append(valueType).Append(" value) => ").Append(access).AppendLine(" = value;")
+                .Append("            public override void SetTypedValue(Visual visual, ").Append(valueType).Append(" value) => ").Append(writeAccess).AppendLine(" = value;")
                 .AppendLine("        }");
         }
         source.AppendLine("    }");
+    }
+
+    private static bool HasRequiredMembers(INamedTypeSymbol type)
+    {
+        for (var current = type; current is not null; current = current.BaseType)
+        {
+            if (current.GetMembers().Any(member => member is IPropertySymbol { IsRequired: true } or IFieldSymbol { IsRequired: true }))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static IMethodSymbol? GetSetter(IPropertySymbol property)
+    {
+        for (var current = property; current is not null; current = current.OverriddenProperty)
+        {
+            if (current.SetMethod is { } setter)
+            {
+                return setter;
+            }
+        }
+        return null;
     }
 
     private static IEnumerable<IPropertySymbol> Properties(INamedTypeSymbol type)
@@ -222,19 +266,27 @@ internal static class DesignerCatalogEmitter
         }
     }
 
-    private static bool IsNamedChildSlot(string type, string property) => (type, property) switch
+    private static bool IsNamedChildSlot(INamedTypeSymbol type, IPropertySymbol property)
     {
-        (_, "Content") => true,
-        ("DockLayout", "Top" or "Bottom") => true,
-        ("Header" or "Footer", "Left" or "Center" or "Right") => true,
-        ("StatusBar", "LeftText" or "RightText") => true,
-        ("Collapsible", "Header") => true,
-        ("Toast" or "Dialog", "Title") => true,
-        ("Dialog" or "Group", "TopLeftText" or "TopRightText" or "BottomLeftText" or "BottomRightText") => true,
-        ("Spinner", "Label") => true,
-        ("TooltipHost", "TooltipContent") => true,
-        _ => false
-    };
+        // Content and TooltipContent are authoring slots whose owners may manage attachment themselves.
+        if (property.Name == "Content" || (type.Name == "TooltipHost" && property.Name == "TooltipContent") ||
+            (type.Name == "Toast" && property.Name == "Title"))
+        {
+            return true;
+        }
+
+        for (var current = property; current is not null; current = current.OverriddenProperty)
+        {
+            foreach (var attribute in current.GetAttributes())
+            {
+                if (attribute.AttributeClass?.ToDisplayString() == "XenoAtom.Terminal.UI.BindableAttribute")
+                {
+                    return !TerminalUiGenerator.HasNoVisualAttach(attribute);
+                }
+            }
+        }
+        return false;
+    }
 
     private static bool IsDataType(ITypeSymbol type)
     {
@@ -251,15 +303,4 @@ internal static class DesignerCatalogEmitter
 
     private static bool CanUse(ISymbol symbol) =>
         !symbol.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "System.ObsoleteAttribute");
-
-    private static bool Inherits(INamedTypeSymbol type, INamedTypeSymbol visual)
-    {
-        for (var current = type.BaseType; current is not null; current = current.BaseType)
-        {
-            if (SymbolEqualityComparer.Default.Equals(current, visual)) return true;
-        }
-        return false;
-    }
-
-
 }
