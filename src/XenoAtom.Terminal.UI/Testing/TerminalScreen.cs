@@ -2,7 +2,6 @@
 // Licensed under the BSD-Clause 2 license.
 // See license.txt file in the project root for full license information.
 
-using System.Text;
 using XenoAtom.Terminal.UI.Rendering;
 
 namespace XenoAtom.Terminal.UI.Testing;
@@ -56,20 +55,9 @@ public sealed class TerminalScreen
     {
         get
         {
-            var buffer = GetBuffer();
-            ArgumentOutOfRangeException.ThrowIfNegative(x);
-            ArgumentOutOfRangeException.ThrowIfNegative(y);
-            ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(x, buffer.Width);
-            ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(y, buffer.Height);
-
-            var index = (y * buffer.Width) + x;
-            var style = buffer.UnsafeCells[index];
-            if (style.IsContinuation)
-            {
-                return new TerminalCell(" ", style.WithoutContinuation(), IsWideContinuation: true);
-            }
-
-            return new TerminalCell(GetCellText(buffer, buffer.UnsafeScalars[index]), style, IsWideContinuation: false);
+            var cell = GetBuffer().GetCell(x, y);
+            var text = cell.Grapheme ?? (cell.Rune.Value == ' ' ? " " : cell.Rune.ToString());
+            return new TerminalCell(text, cell.Style, cell.Width == 0);
         }
     }
 
@@ -84,37 +72,13 @@ public sealed class TerminalScreen
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="y"/> is outside the frame.</exception>
     /// <exception cref="InvalidOperationException">No frame has been rendered yet.</exception>
-    public string GetLine(int y)
-    {
-        var buffer = GetBuffer();
-        ArgumentOutOfRangeException.ThrowIfNegative(y);
-        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(y, buffer.Height);
-
-        var builder = new StringBuilder(buffer.Width);
-        AppendLine(buffer, y, builder);
-        return builder.ToString();
-    }
+    public string GetLine(int y) => GetBuffer().GetLine(y);
 
     /// <summary>
     /// Gets the text of the last frame: the rows joined by <c>'\n'</c>, trailing spaces kept.
     /// </summary>
     /// <exception cref="InvalidOperationException">No frame has been rendered yet.</exception>
-    public string GetText()
-    {
-        var buffer = GetBuffer();
-        var builder = new StringBuilder((buffer.Width + 1) * buffer.Height);
-        for (var y = 0; y < buffer.Height; y++)
-        {
-            if (y > 0)
-            {
-                builder.Append('\n');
-            }
-
-            AppendLine(buffer, y, builder);
-        }
-
-        return builder.ToString();
-    }
+    public string GetText() => GetBuffer().GetText();
 
     /// <summary>
     /// Returns the text of the last frame (see <see cref="GetText"/>), or a placeholder when no frame was rendered yet or when
@@ -131,37 +95,22 @@ public sealed class TerminalScreen
         return _app.LastRenderBuffer is null ? "<no frame rendered>" : GetText();
     }
 
-    private static void AppendLine(CellBuffer buffer, int y, StringBuilder builder)
-    {
-        var scalars = buffer.UnsafeScalars;
-        var cells = buffer.UnsafeCells;
-        var rowStart = y * buffer.Width;
-        for (var x = 0; x < buffer.Width; x++)
-        {
-            var index = rowStart + x;
-            if (cells[index].IsContinuation)
-            {
-                continue;
-            }
+    /// <summary>
+    /// Gets the index of the app's latest render pass (see <see cref="TerminalApp.FrameIndex"/>): 0 before the first frame.
+    /// It can advance when the rendered cells are identical.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">Called outside the UI thread.</exception>
+    public long FrameIndex => _app.FrameIndex;
 
-            builder.Append(GetCellText(buffer, scalars[index]));
-        }
-    }
-
-    private static string GetCellText(CellBuffer buffer, int scalar)
-    {
-        if (scalar == 0 || scalar == ' ')
-        {
-            return " ";
-        }
-
-        if (scalar < 0)
-        {
-            return buffer.TryGetTextElement(scalar, out var text, out _) ? text : " ";
-        }
-
-        return new Rune(scalar).ToString();
-    }
+    /// <summary>
+    /// Copies one row of the last frame into caller-owned storage, without creating a string per cell as the indexer does.
+    /// </summary>
+    /// <param name="y">The row, from 0.</param>
+    /// <param name="destination">Storage for at least <see cref="Width"/> cells. Extra elements are left untouched.</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="y"/> is outside the frame.</exception>
+    /// <exception cref="ArgumentException"><paramref name="destination"/> is shorter than <see cref="Width"/>.</exception>
+    /// <exception cref="InvalidOperationException">No frame has been rendered yet.</exception>
+    public void CopyRow(int y, Span<TerminalGlyphCell> destination) => GetBuffer().CopyRow(y, destination);
 
     private CellBuffer GetBuffer()
     {
