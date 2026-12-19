@@ -9,6 +9,7 @@ using XenoAtom.Terminal.UI.Geometry;
 using XenoAtom.Terminal.UI.Hosting;
 using XenoAtom.Terminal.UI.Input;
 using XenoAtom.Terminal.UI.Layout;
+using XenoAtom.Terminal.UI.Rendering;
 using XenoAtom.Terminal.UI.Styling;
 using XenoAtom.Terminal.UI.Testing;
 
@@ -83,13 +84,19 @@ public sealed class TerminalAppDriverTests
 
         var screen = driver.Screen;
         var row = new TerminalGlyphCell[screen.Width + 1];
+        var untouched = new TerminalGlyphCell(new System.Text.Rune('#'), "tail", default, 7);
+        row[^1] = untouched;
         screen.CopyRow(0, row);
         Assert.AreEqual((int)'A', row[0].Rune.Value);
+        Assert.IsNull(row[0].Grapheme);
+        Assert.AreEqual(1, row[0].Width);
+        Assert.IsTrue(row[0].Style.TryGetForeground(out _), "The markup colors the text.");
+        Assert.AreEqual("界", row[1].Rune.ToString());
         Assert.AreEqual(2, row[1].Width);
         Assert.AreEqual(0, row[2].Width);
         Assert.AreEqual("e\u0301", row[3].Grapheme);
         Assert.AreEqual("👩‍💻", row[4].Grapheme);
-        Assert.AreEqual(default, row[^1]);
+        Assert.AreEqual(untouched, row[^1]);
         for (var x = 0; x < screen.Width; x++)
         {
             Assert.AreEqual(screen[x, 0].Text, row[x].Grapheme ?? row[x].Rune.ToString());
@@ -113,7 +120,7 @@ public sealed class TerminalAppDriverTests
         var frame = app.Screen;
         Assert.AreEqual(driver.Screen.GetText(), frame.GetText());
         Assert.AreEqual(driver.Screen.GetLine(0), frame.GetLine(0));
-        Assert.AreEqual(driver.Screen.FrameVersion, app.FrameVersion);
+        Assert.AreEqual(driver.Screen.FrameIndex, app.FrameIndex);
         var row = new TerminalGlyphCell[frame.Width];
         frame.CopyRow(0, row);
         for (var x = 0; x < row.Length; x++)
@@ -153,11 +160,11 @@ public sealed class TerminalAppDriverTests
         reader.Start();
         reader.Join();
         Assert.AreEqual(buffer.GetLine(0), text);
-        var version = app.FrameVersion;
+        var version = app.FrameIndex;
         driver.Resize(30, 6);
         Assert.AreEqual(30, app.Screen.Width);
         Assert.AreEqual(6, app.Screen.Height);
-        Assert.AreNotEqual(version, app.FrameVersion);
+        Assert.AreNotEqual(version, app.FrameIndex);
     }
 
     [TestMethod]
@@ -182,6 +189,124 @@ public sealed class TerminalAppDriverTests
         Assert.ThrowsExactly<InvalidOperationException>(() => second.GetCell(0, 0));
         Assert.AreEqual(30, app.Screen.Width);
         Assert.AreEqual(30, driver.Screen.Width);
+    }
+
+    [TestMethod]
+    public void LiveScreen_CannotBeReadWhileAFrameIsRendered()
+    {
+        using var terminal = CreateTerminal(24, 4);
+        var probe = new ScreenReadingVisual();
+        var app = CreateApp(probe, terminal);
+        using var driver = new TerminalAppDriver(app);
+        Assert.AreEqual(0L, app.FrameIndex);
+        driver.Start();
+        driver.Tick();
+
+        // The buffer a visual renders into is not a frame yet.
+        Assert.IsInstanceOfType<InvalidOperationException>(probe.AcquireError);
+        Assert.Contains("while a frame is being rendered", probe.AcquireError.Message);
+        Assert.IsGreaterThan(0L, app.FrameIndex);
+
+        // Nor is a view taken before the pass readable during it.
+        probe.Retained = app.Screen;
+        app.RequestFullRender();
+        driver.Tick();
+        Assert.IsInstanceOfType<InvalidOperationException>(probe.RetainedError);
+        Assert.AreEqual(24, app.Screen.Width);
+    }
+
+    [TestMethod]
+    public void LiveScreen_IsReadableAgainAfterAFailedRenderPass()
+    {
+        using var terminal = CreateTerminal(24, 4);
+        var probe = new ScreenReadingVisual();
+        var app = CreateApp(probe, terminal);
+        using var driver = new TerminalAppDriver(app);
+        driver.Start();
+        driver.Tick();
+
+        probe.Fail = true;
+        app.RequestFullRender();
+        Assert.ThrowsExactly<NotSupportedException>(driver.Tick);
+
+        Assert.AreEqual(24, app.Screen.Width);
+    }
+
+    [TestMethod]
+    public void CellBuffer_GetCellAndCopyRow_DoNotAllocateForWideAndGraphemeCells()
+    {
+        var buffer = new CellBuffer(24, 1);
+        buffer.WriteText(0, 0, "A界e\u0301👩‍💻𝄞", default);
+        var view = buffer.AsReadOnly();
+        var row = new TerminalGlyphCell[view.Width];
+        var widths = Scan(view, row);
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        widths += Scan(view, row);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.AreEqual(0L, allocated);
+        Assert.AreEqual(2 * 1000 * view.Width, widths, "Every column is counted once, by the glyph that occupies it.");
+        Assert.AreEqual("👩‍💻", row[4].Grapheme);
+        Assert.AreEqual(0x1D11E, row[6].Rune.Value);
+
+        static int Scan(ReadOnlyCellBuffer view, TerminalGlyphCell[] row)
+        {
+            var widths = 0;
+            for (var i = 0; i < 1000; i++)
+            {
+                view.CopyRow(0, row);
+                for (var x = 0; x < view.Width; x++)
+                {
+                    widths += view.GetCell(x, 0).Width;
+                }
+            }
+
+            return widths;
+        }
+    }
+
+    private sealed class ScreenReadingVisual : Visual
+    {
+        public Exception? AcquireError { get; private set; }
+
+        public ReadOnlyCellBuffer? Retained { get; set; }
+
+        public Exception? RetainedError { get; private set; }
+
+        public bool Fail { get; set; }
+
+        protected override SizeHints MeasureCore(in LayoutConstraints constraints) =>
+            SizeHints.Fixed(constraints.Clamp(new Size(10, 2)));
+
+        protected override void RenderOverride(CellBuffer buffer)
+        {
+            if (Fail)
+            {
+                throw new NotSupportedException("Render failure requested by the test.");
+            }
+
+            try
+            {
+                _ = App!.Screen;
+            }
+            catch (Exception exception)
+            {
+                AcquireError = exception;
+            }
+
+            if (Retained is { } retained)
+            {
+                try
+                {
+                    _ = retained.Width;
+                }
+                catch (Exception exception)
+                {
+                    RetainedError = exception;
+                }
+            }
+        }
     }
 
     [TestMethod]
@@ -230,7 +355,7 @@ public sealed class TerminalAppDriverTests
     }
 
     [TestMethod]
-    public void Screen_FrameVersion_AdvancesWhenOnlyTheCaretMoves()
+    public void Screen_FrameIndex_AdvancesWhenOnlyTheCaretMoves()
     {
         using var terminal = CreateTerminal(20, 5);
         var textBox = new TextBox("Hello") { CaretIndex = 0 };
@@ -241,7 +366,7 @@ public sealed class TerminalAppDriverTests
 
         var cursor = (ICursorProvider)textBox;
         Assert.IsTrue(cursor.TryGetCursorCell(out var beforeX, out var beforeY));
-        var beforeFrame = driver.Screen.FrameVersion;
+        var beforeFrame = driver.Screen.FrameIndex;
         var beforeText = driver.Screen.GetText();
 
         textBox.CaretIndex = 1;
@@ -251,11 +376,11 @@ public sealed class TerminalAppDriverTests
         Assert.AreEqual(beforeX + 1, afterX);
         Assert.AreEqual(beforeY, afterY);
         Assert.AreEqual(beforeText, driver.Screen.GetText());
-        Assert.IsGreaterThan(beforeFrame, driver.Screen.FrameVersion);
+        Assert.IsGreaterThan(beforeFrame, driver.Screen.FrameIndex);
     }
 
     [TestMethod]
-    public void Screen_FrameVersion_ChangesAfterResize()
+    public void Screen_FrameIndex_ChangesAfterResize()
     {
         using var terminal = CreateTerminal(20, 5);
         var app = CreateApp(new TextBlock("Hello"), terminal);
@@ -263,10 +388,10 @@ public sealed class TerminalAppDriverTests
         driver.Start();
         driver.Tick();
 
-        var version = driver.Screen.FrameVersion;
+        var version = driver.Screen.FrameIndex;
         driver.Resize(30, 7);
 
-        Assert.AreNotEqual(version, driver.Screen.FrameVersion);
+        Assert.AreNotEqual(version, driver.Screen.FrameIndex);
         Assert.AreEqual(30, driver.Screen.Width);
         Assert.AreEqual(7, driver.Screen.Height);
     }
@@ -278,7 +403,9 @@ public sealed class TerminalAppDriverTests
         var app = CreateApp(new TextBlock("Hello"), terminal);
         using var driver = new TerminalAppDriver(app);
 
-        Assert.ThrowsExactly<InvalidOperationException>(() => _ = driver.Screen.Width);
+        var exception = Assert.ThrowsExactly<InvalidOperationException>(() => _ = driver.Screen.Width);
+        Assert.AreEqual("No frame has been rendered yet. Call Tick() or Render() on the driver first.", exception.Message);
+        Assert.AreEqual(0L, driver.Screen.FrameIndex);
         Assert.AreEqual("<no frame rendered>", driver.Screen.ToString());
     }
 

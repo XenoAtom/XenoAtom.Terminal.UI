@@ -141,14 +141,68 @@ This usually means you are spending time rendering clipped or unchanged regions.
 - avoiding per-cell loops outside the clipped region,
 - using virtualization (`DataGridControl`, `LogControl`) for large datasets.
 
+## Frame diagnostics from code
+
+The counters shown by the overlay are also available from code, with or without the overlay:
+
+```csharp
+app.IsFrameDiagnosticsEnabled = true;          // collect without showing the overlay
+
+// later, on the UI thread
+var diagnostics = app.GetFrameDiagnostics();   // the last completed frame
+var layout = diagnostics.MeasureDuration + diagnostics.ArrangeDuration;
+var output = diagnostics.DiffOutputChars;      // characters written to the terminal
+```
+
+- `IsFrameDiagnosticsEnabled` collects diagnostics while the overlay is hidden. Collection starts with the next render pass; setting the property does not request one.
+- `IsDebugOverlayVisible` shows or hides the overlay, like the toggle gesture. Diagnostics are always collected while it is visible, and `DebugOverlayBounds` tells where it was painted (empty when it was not, for example when the rendered area is too small).
+- `GetFrameDiagnostics()` returns the default value when nothing is collected or no frame was completed yet. Called while a frame is rendered, it returns the previous frame.
+
+These members must be used on the app's UI thread.
+
+## Reading the rendered frame
+
+A host that draws the terminal cells itself (a preview in another surface, a recorder) reads the last frame from `app.Screen`, a borrowed `ReadOnlyCellBuffer`:
+
+```csharp
+TerminalGlyphCell[] row = [];
+long lastFrame = 0;
+
+void Capture(TerminalApp app)
+{
+    if (app.FrameIndex == lastFrame)
+    {
+        return;                                // no render pass since the last capture
+    }
+
+    lastFrame = app.FrameIndex;
+    var screen = app.Screen;                   // valid until the next render pass
+    if (row.Length < screen.Width)
+    {
+        row = new TerminalGlyphCell[screen.Width];
+    }
+
+    for (var y = 0; y < screen.Height; y++)
+    {
+        screen.CopyRow(y, row);                // no allocation
+        for (var x = 0; x < screen.Width; x++)
+        {
+            var cell = row[x];
+            // cell.Grapheme ?? cell.Rune, cell.Style, cell.Width (0 for the second cell of a wide glyph)
+        }
+    }
+}
+```
+
+- Read `app.Screen` on the UI thread, between render passes. It throws while a frame is being rendered and before the first frame.
+- The view does not copy the cells. It throws when read after the next render pass or after a resize: get `app.Screen` again for each frame.
+- `app.FrameIndex` is 0 before the first frame and is incremented by each render pass. A pass can leave the cells identical, for example when only the cursor moved.
+- The view holds the text and style of each cell. The cursor, the debug overlay, hyperlinks and graphics are not part of it; read the cursor from the focused visual's `ICursorProvider`. In inline mode it covers the app's live region.
+- `CellBuffer.AsReadOnly()` gives the same read operations over a buffer you own, without these checks.
+
 ## Related
 
 - [Rendering](rendering.md)
 - [Binding](binding.md)
 - [Layout](layout.md)
-
-## Frame inspection and diagnostics
-
-Hosted renderers can read the borrowed `ReadOnlyCellBuffer` returned by `app.Screen` on the UI thread between render passes. The view verifies UI-thread access and the frame version on every read. Views from earlier render passes throw on access, so reacquire after rendering or resizing. A standalone `CellBuffer` exposes the same operations through `AsReadOnly()`. Reuse an array of `TerminalGlyphCell` values to copy rows without allocating strings for individual Unicode scalars. `app.FrameVersion` advances with render passes, including changes to the cursor.
-
-Call `app.SetFrameDiagnosticsEnabled(true)` to collect counters without displaying the overlay, and `app.GetFrameDiagnostics()` to read the last completed frame. The overlay also enables collection while visible. Use `app.SetNativeDebugOverlayVisible(bool)` to control the built-in overlay programmatically. These methods must be called on the app's UI thread.
+- [Testing](testing.md)

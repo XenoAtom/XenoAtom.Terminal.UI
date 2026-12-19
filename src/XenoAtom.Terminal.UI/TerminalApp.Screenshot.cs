@@ -44,7 +44,7 @@ public sealed partial class TerminalApp
         var buffer = _renderBuffer;
         if (buffer is null)
         {
-            throw new InvalidOperationException("No rendered frame buffer is available yet. The app must render at least one frame.");
+            throw new InvalidOperationException("No rendered frame buffer is available yet. The app must render at least one frame before capturing a screenshot.");
         }
 
         return buffer;

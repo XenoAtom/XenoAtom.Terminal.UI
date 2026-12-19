@@ -680,8 +680,8 @@ public sealed class CellBuffer
         return new Rectangle(x0, y0, w, h);
     }
 
-    /// <summary>Returns a borrowed read-only view over the current cells.</summary>
-    /// <returns>A view valid until the buffer is modified.</returns>
+    /// <summary>Returns a read-only view over this buffer.</summary>
+    /// <returns>A view that reads the cells of this buffer: it is not a copy and shows later writes.</returns>
     public ReadOnlyCellBuffer AsReadOnly() => new(this);
 
     /// <summary>Reads one glyph cell, including the occupied width and style.</summary>

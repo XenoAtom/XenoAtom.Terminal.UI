@@ -168,33 +168,70 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
     /// </summary>
     internal CellBuffer? LastRenderBuffer => _renderBuffer;
 
-    /// <summary>Enables collection of timing and diff counters without showing the built-in overlay.</summary>
-    /// <param name="enabled">Whether to collect diagnostics. The overlay collects diagnostics whenever visible.</param>
+    /// <summary>
+    /// Gets or sets a value indicating whether frame diagnostics are collected while the built-in debug overlay is hidden.
+    /// </summary>
+    /// <remarks>
+    /// Diagnostics are always collected while the overlay is visible (see <see cref="IsDebugOverlayVisible"/>); this property
+    /// asks for them without it. Collection starts with the next render pass: setting this property does not request one.
+    /// Read the result with <see cref="GetFrameDiagnostics"/>.
+    /// </remarks>
     /// <exception cref="InvalidOperationException">Called outside the UI thread.</exception>
-    public void SetFrameDiagnosticsEnabled(bool enabled)
+    public bool IsFrameDiagnosticsEnabled
     {
-        VerifyAccess();
-        _frameDiagnosticsEnabled = enabled;
-        UpdateDiagnosticsSink();
-    }
-
-    /// <summary>Shows or hides the built-in overlay.</summary>
-    /// <param name="visible">Whether the overlay should be visible.</param>
-    /// <exception cref="InvalidOperationException">Called outside the UI thread.</exception>
-    public void SetNativeDebugOverlayVisible(bool visible)
-    {
-        VerifyAccess();
-        if (_debugOverlayVisible == visible)
+        get
         {
-            return;
+            VerifyAccess();
+            return _frameDiagnosticsEnabled;
         }
-        _debugOverlayVisible = visible;
-        UpdateDiagnosticsSink();
-        RequestRender();
+        set
+        {
+            VerifyAccess();
+            _frameDiagnosticsEnabled = value;
+            UpdateDiagnosticsSink();
+        }
     }
 
-    /// <summary>Returns the last completed frame's counters and overlay bounds.</summary>
-    /// <returns>The collected diagnostics, or the default value before collection completes or when both diagnostics and overlay are disabled.</returns>
+    /// <summary>
+    /// Gets or sets a value indicating whether the built-in debug overlay is shown, as toggled by
+    /// <see cref="TerminalAppOptions.ToggleDebugOverlayGesture"/>.
+    /// </summary>
+    /// <remarks>
+    /// The overlay is painted from the next render pass, which setting this property requests. It is not painted when the
+    /// rendered area is too small for it: <see cref="TerminalFrameDiagnostics.DebugOverlayBounds"/> tells where it was.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">Called outside the UI thread.</exception>
+    public bool IsDebugOverlayVisible
+    {
+        get
+        {
+            VerifyAccess();
+            return _debugOverlayVisible;
+        }
+        set
+        {
+            VerifyAccess();
+            if (_debugOverlayVisible == value)
+            {
+                return;
+            }
+
+            _debugOverlayVisible = value;
+            UpdateDiagnosticsSink();
+            RequestRender();
+        }
+    }
+
+    /// <summary>
+    /// Gets the diagnostics of the last completed frame.
+    /// </summary>
+    /// <returns>
+    /// The diagnostics of the last frame completed while they were collected, or the default value when none was completed
+    /// yet or when neither <see cref="IsFrameDiagnosticsEnabled"/> nor <see cref="IsDebugOverlayVisible"/> is set.
+    /// </returns>
+    /// <remarks>
+    /// Called while a frame is rendered (for example from a visual's render method), it returns the previous frame.
+    /// </remarks>
     /// <exception cref="InvalidOperationException">Called outside the UI thread.</exception>
     public TerminalFrameDiagnostics GetFrameDiagnostics()
     {
@@ -204,11 +241,28 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
 
     private void PublishFrameDiagnostics(DebugOverlayMetrics metrics)
     {
-        _completedFrameDiagnostics = new TerminalFrameDiagnostics(
-            metrics.Fps, metrics.FrameIndex, metrics.LastRenderMeasureTicks, metrics.LastRenderArrangeTicks,
-            metrics.LastRenderTreeTicks, metrics.LastRenderHostTicks, metrics.DiffCellsTouched,
-            metrics.DiffOutputChars, metrics.MeasureCacheHits, metrics.ArrangeCacheHits, metrics.RenderClipSkips,
-            _debugOverlayVisible, _debugOverlayVisible && metrics.HasOverlayRect ? metrics.OverlayRect : default);
+        // Collection was stopped or restarted during this frame (for example from a graphics presenter): its counters
+        // belong to a session that no longer exists.
+        if (!ReferenceEquals(metrics, _debugOverlayMetrics))
+        {
+            return;
+        }
+
+        _completedFrameDiagnostics = new TerminalFrameDiagnostics
+        {
+            FrameIndex = metrics.FrameIndex,
+            FramesPerSecond = metrics.Fps,
+            MeasureDuration = Stopwatch.GetElapsedTime(0, metrics.LastRenderMeasureTicks),
+            ArrangeDuration = Stopwatch.GetElapsedTime(0, metrics.LastRenderArrangeTicks),
+            RenderDuration = Stopwatch.GetElapsedTime(0, metrics.LastRenderTreeTicks),
+            HostDuration = Stopwatch.GetElapsedTime(0, metrics.LastRenderHostTicks),
+            DiffCellsTouched = metrics.DiffCellsTouched,
+            DiffOutputChars = metrics.DiffOutputChars,
+            MeasureCacheHits = metrics.MeasureCacheHits,
+            ArrangeCacheHits = metrics.ArrangeCacheHits,
+            RenderClipSkips = metrics.RenderClipSkips,
+            DebugOverlayBounds = metrics.OverlayComposited && metrics.HasOverlayRect ? metrics.OverlayRect : default,
+        };
     }
 
     private void UpdateDiagnosticsSink()
@@ -220,6 +274,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
         {
             _completedFrameDiagnostics = default;
         }
+
         _fullscreenHost?.SetMetricsSink(_debugOverlayMetrics);
         _inlineHost?.SetMetricsSink(_debugOverlayMetrics);
     }
@@ -2013,6 +2068,19 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
     private void Render()
     {
         _isRendering = true;
+        try
+        {
+            RenderCore();
+        }
+        finally
+        {
+            // Also after a failed pass: the app's frame (TerminalApp.Screen) is readable only between passes.
+            _isRendering = false;
+        }
+    }
+
+    private void RenderCore()
+    {
         EnsureFocusInScope();
 
         _inlineLiveRegionTopRow = null;
@@ -3364,7 +3432,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
 
         if (_options.ToggleDebugOverlayGesture.Matches(keyEvent))
         {
-            SetNativeDebugOverlayVisible(!_debugOverlayVisible);
+            IsDebugOverlayVisible = !_debugOverlayVisible;
             return;
         }
 
