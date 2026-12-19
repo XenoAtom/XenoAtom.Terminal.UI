@@ -47,6 +47,10 @@ public sealed class FullscreenHost : IDisposable
         _renderer.RenderFullscreen(_terminal, buffer, wantsCursor, cursorX, cursorY, hasFrameOutput, appendFrameOutput);
     }
 
+    internal bool WillClear(int width, int height) => _renderer.WillClear(width, height);
+
+    internal void InvalidatePreviousCells(Geometry.Rectangle area) => _renderer.InvalidatePreviousCells(area);
+
     internal void SetMetricsSink(ICellBufferDiffMetricsSink? sink) => _renderer.MetricsSink = sink;
 
     /// <summary>

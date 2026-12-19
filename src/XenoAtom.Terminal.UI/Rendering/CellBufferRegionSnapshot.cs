@@ -27,10 +27,16 @@ internal sealed class CellBufferRegionSnapshot
             return;
         }
 
-        var length = checked(rect.Width * rect.Height);
+        // A write at the left or right edge of the region blanks the other half of a wide glyph that straddles the
+        // edge: save one more column on each side so that restoring brings the glyph back whole.
+        var left = Math.Max(0, rect.X - 1);
+        var right = Math.Min(buffer.Width, rect.Right + 1);
+        var saved = new Rectangle(left, rect.Y, right - left, rect.Height);
+
+        var length = checked(saved.Width * saved.Height);
         EnsureCapacity(length);
-        buffer.CopyRegion(rect, _scalars.AsSpan(0, length), _cells.AsSpan(0, length), _hyperlinks.AsSpan(0, length));
-        Rect = rect;
+        buffer.CopyRegion(saved, _scalars.AsSpan(0, length), _cells.AsSpan(0, length), _hyperlinks.AsSpan(0, length));
+        Rect = saved;
     }
 
     internal void Restore(CellBuffer buffer)

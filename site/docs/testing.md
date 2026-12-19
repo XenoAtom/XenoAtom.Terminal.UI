@@ -1,3 +1,7 @@
+---
+title: Testing
+---
+
 # Testing
 
 XenoAtom.Terminal.UI apps can be tested without a terminal: build the app over an in-memory terminal, drive it frame by frame from the test thread, inject input through the same terminal events a real terminal produces, control time, and read what was rendered cell by cell.
@@ -103,6 +107,17 @@ var glyph = cell.Text;                   // one grapheme, " " for blank
 var hasForeground = cell.Style.TryGetForeground(out var foreground);
 var isContinuation = cell.IsWideContinuation; // second cell of a two-cell glyph
 ```
+
+To scan many cells without creating a string per cell, copy a row into an array you reuse:
+
+```csharp
+var row = new TerminalGlyphCell[screen.Width];
+screen.CopyRow(2, row);
+var first = row[0];                      // first.Grapheme ?? first.Rune, first.Style
+var isSecondHalf = first.Width == 0;     // second cell of a two-cell glyph
+```
+
+`screen.FrameIndex` is the index of the app's latest render pass: it tells whether a tick rendered a new frame. It can advance while the cells stay identical, for example when only the cursor moved.
 
 A glyph two cells wide (emoji and other wide runes) occupies two cells; `GetLine` and `GetText` include its text once, and a grapheme can be several UTF-16 characters, so a line's length is not its number of cells: use the indexer when the exact column matters.
 

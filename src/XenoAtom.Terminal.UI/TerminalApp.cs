@@ -60,8 +60,10 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
     private List<Visual>? _hoveredPathScratch;
     private int? _inlineLiveRegionTopRow;
     private bool _debugOverlayVisible;
+    private bool _frameDiagnosticsEnabled;
+    private TerminalFrameDiagnostics _completedFrameDiagnostics;
     private DebugOverlayMetrics? _debugOverlayMetrics;
-    private int _renderFrameIndex;
+    private long _renderFrameIndex;
     private Task? _runTask;
     private CellBuffer? _renderBuffer;
     private readonly CellBufferRegionSnapshot _debugOverlaySnapshot = new();
@@ -165,6 +167,117 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
     /// Gets the buffer holding the last rendered frame, or <see langword="null"/> before the first frame.
     /// </summary>
     internal CellBuffer? LastRenderBuffer => _renderBuffer;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether frame diagnostics are collected while the built-in debug overlay is hidden.
+    /// </summary>
+    /// <remarks>
+    /// Diagnostics are always collected while the overlay is visible (see <see cref="IsDebugOverlayVisible"/>); this property
+    /// asks for them without it. Collection starts with the next render pass: setting this property does not request one.
+    /// Read the result with <see cref="GetFrameDiagnostics"/>.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">Called outside the UI thread.</exception>
+    public bool IsFrameDiagnosticsEnabled
+    {
+        get
+        {
+            VerifyAccess();
+            return _frameDiagnosticsEnabled;
+        }
+        set
+        {
+            VerifyAccess();
+            _frameDiagnosticsEnabled = value;
+            UpdateDiagnosticsSink();
+        }
+    }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the built-in debug overlay is shown, as toggled by
+    /// <see cref="TerminalAppOptions.ToggleDebugOverlayGesture"/>.
+    /// </summary>
+    /// <remarks>
+    /// The overlay is painted from the next render pass, which setting this property requests. It is not painted when the
+    /// rendered area is too small for it: <see cref="TerminalFrameDiagnostics.DebugOverlayBounds"/> tells where it was.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">Called outside the UI thread.</exception>
+    public bool IsDebugOverlayVisible
+    {
+        get
+        {
+            VerifyAccess();
+            return _debugOverlayVisible;
+        }
+        set
+        {
+            VerifyAccess();
+            if (_debugOverlayVisible == value)
+            {
+                return;
+            }
+
+            _debugOverlayVisible = value;
+            UpdateDiagnosticsSink();
+            RequestRender();
+        }
+    }
+
+    /// <summary>
+    /// Gets the diagnostics of the last completed frame.
+    /// </summary>
+    /// <returns>
+    /// The diagnostics of the last frame completed while they were collected, or the default value when none was completed
+    /// yet or when neither <see cref="IsFrameDiagnosticsEnabled"/> nor <see cref="IsDebugOverlayVisible"/> is set.
+    /// </returns>
+    /// <remarks>
+    /// Called while a frame is rendered (for example from a visual's render method), it returns the previous frame.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">Called outside the UI thread.</exception>
+    public TerminalFrameDiagnostics GetFrameDiagnostics()
+    {
+        VerifyAccess();
+        return _completedFrameDiagnostics;
+    }
+
+    private void PublishFrameDiagnostics(DebugOverlayMetrics metrics)
+    {
+        // Collection was stopped or restarted during this frame (for example from a graphics presenter): its counters
+        // belong to a session that no longer exists.
+        if (!ReferenceEquals(metrics, _debugOverlayMetrics))
+        {
+            return;
+        }
+
+        _completedFrameDiagnostics = new TerminalFrameDiagnostics
+        {
+            FrameIndex = metrics.FrameIndex,
+            FramesPerSecond = metrics.Fps,
+            MeasureDuration = Stopwatch.GetElapsedTime(0, metrics.LastRenderMeasureTicks),
+            ArrangeDuration = Stopwatch.GetElapsedTime(0, metrics.LastRenderArrangeTicks),
+            RenderDuration = Stopwatch.GetElapsedTime(0, metrics.LastRenderTreeTicks),
+            HostDuration = Stopwatch.GetElapsedTime(0, metrics.LastRenderHostTicks),
+            DiffCellsTouched = metrics.DiffCellsTouched,
+            DiffOutputChars = metrics.DiffOutputChars,
+            MeasureCacheHits = metrics.MeasureCacheHits,
+            ArrangeCacheHits = metrics.ArrangeCacheHits,
+            RenderClipSkips = metrics.RenderClipSkips,
+            DebugOverlayBounds = metrics.OverlayComposited && metrics.HasOverlayRect ? metrics.OverlayRect : default,
+        };
+    }
+
+    private void UpdateDiagnosticsSink()
+    {
+        _debugOverlayMetrics = _debugOverlayVisible || _frameDiagnosticsEnabled
+            ? _debugOverlayMetrics ?? new DebugOverlayMetrics()
+            : null;
+        if (_debugOverlayMetrics is null)
+        {
+            _completedFrameDiagnostics = default;
+        }
+
+        _fullscreenHost?.SetMetricsSink(_debugOverlayMetrics);
+        _inlineHost?.SetMetricsSink(_debugOverlayMetrics);
+    }
 
     /// <summary>
     /// Gets a value indicating whether the app was asked to stop (<see cref="Stop"/>, the exit gesture or a loop result).
@@ -1229,13 +1342,14 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
     public void RequestFullRender()
     {
         VerifyAccess();
-        _fullscreenHost?.Reset();
         if (_isRendering)
         {
+            // The host is reset when this pass completes, so that the frame being rendered is not cleared halfway.
             _deferredFullRepaintRequest = true;
         }
         else
         {
+            _fullscreenHost?.Reset();
             _forceNextFullRepaint = true;
         }
 
@@ -1955,6 +2069,19 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
     private void Render()
     {
         _isRendering = true;
+        try
+        {
+            RenderCore();
+        }
+        finally
+        {
+            // Also after a failed pass: the app's frame (TerminalApp.Screen) is readable only between passes.
+            _isRendering = false;
+        }
+    }
+
+    private void RenderCore()
+    {
         EnsureFocusInScope();
 
         _inlineLiveRegionTopRow = null;
@@ -2014,9 +2141,14 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
             var viewportBounds = new Rectangle(0, 0, width, height);
             CollectGraphicsCommands(viewportBounds, metrics);
             var textRepaintBounds = GetTextRepaintBounds(sceneRenderMode, viewportBounds, dirtyRect);
-            var graphicsContext = CreateGraphicsPresentContext(viewportBounds, TerminalHostKind.Fullscreen, sceneRenderMode, textRepaintBounds);
+            var graphicsContext = _options.GraphicsPresenter is null
+                ? null
+                : CreateGraphicsPresentContext(viewportBounds, TerminalHostKind.Fullscreen, sceneRenderMode, textRepaintBounds);
             var bufferedGraphicsPresenter = _options.GraphicsPresenter as IBufferedTerminalGraphicsPresenter;
             var hasGraphicsFrameOutput = HasPendingGraphicsOutput(bufferedGraphicsPresenter, graphicsContext, metrics);
+            var appendGraphics = hasGraphicsFrameOutput
+                ? CreateGraphicsFrameWriter(bufferedGraphicsPresenter!, graphicsContext!, metrics)
+                : null;
 
             var overlayComposited = _debugOverlayVisible && ComposeDebugOverlay(buffer, metrics);
             try
@@ -2024,18 +2156,19 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
                 if (metrics is not null)
                 {
                     var t0 = Stopwatch.GetTimestamp();
-                    _fullscreenHost!.Render(buffer, wantsCursor, cursorX, cursorY, hasGraphicsFrameOutput, writer => PresentGraphicsCommands(bufferedGraphicsPresenter!, graphicsContext, writer, metrics));
-                    if (bufferedGraphicsPresenter is null)
+                    _fullscreenHost!.Render(buffer, wantsCursor, cursorX, cursorY, hasGraphicsFrameOutput, appendGraphics);
+                    if (graphicsContext is not null && bufferedGraphicsPresenter is null)
                     {
                         PresentGraphicsCommands(graphicsContext, metrics);
                     }
                     metrics.RenderHostTicks = Math.Max(0, Stopwatch.GetTimestamp() - t0);
                     metrics.EndRenderFrame(renderStartTimestamp, Stopwatch.GetTimestamp());
+                    PublishFrameDiagnostics(metrics);
                 }
                 else
                 {
-                    _fullscreenHost!.Render(buffer, wantsCursor, cursorX, cursorY, hasGraphicsFrameOutput, writer => PresentGraphicsCommands(bufferedGraphicsPresenter!, graphicsContext, writer, metrics: null));
-                    if (bufferedGraphicsPresenter is null)
+                    _fullscreenHost!.Render(buffer, wantsCursor, cursorX, cursorY, hasGraphicsFrameOutput, appendGraphics);
+                    if (graphicsContext is not null && bufferedGraphicsPresenter is null)
                     {
                         PresentGraphicsCommands(graphicsContext, metrics: null);
                     }
@@ -2109,9 +2242,14 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
             CollectGraphicsCommands(viewportBounds, metrics);
             var textRepaintBounds = GetTextRepaintBounds(sceneRenderMode, viewportBounds, dirtyRect);
             var graphicsViewportBounds = new Rectangle(0, _inlineHost!.LiveRegionTopRow.GetValueOrDefault(), width, buffer.Height);
-            var graphicsContext = CreateGraphicsPresentContext(graphicsViewportBounds, TerminalHostKind.Inline, sceneRenderMode, textRepaintBounds);
+            var graphicsContext = _options.GraphicsPresenter is null
+                ? null
+                : CreateGraphicsPresentContext(graphicsViewportBounds, TerminalHostKind.Inline, sceneRenderMode, textRepaintBounds);
             var bufferedGraphicsPresenter = _options.GraphicsPresenter as IBufferedTerminalGraphicsPresenter;
             var hasGraphicsFrameOutput = HasPendingGraphicsOutput(bufferedGraphicsPresenter, graphicsContext, metrics);
+            var appendGraphics = hasGraphicsFrameOutput
+                ? CreateGraphicsFrameWriter(bufferedGraphicsPresenter!, graphicsContext!, metrics)
+                : null;
 
             var overlayComposited = _debugOverlayVisible && ComposeDebugOverlay(buffer, metrics);
             try
@@ -2119,18 +2257,19 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
                 if (metrics is not null)
                 {
                     var t0 = Stopwatch.GetTimestamp();
-                    _inlineHost.Render(buffer, wantsCursor, cursorX, cursorY, hasGraphicsFrameOutput, writer => PresentGraphicsCommands(bufferedGraphicsPresenter!, graphicsContext, writer, metrics));
-                    if (bufferedGraphicsPresenter is null)
+                    _inlineHost.Render(buffer, wantsCursor, cursorX, cursorY, hasGraphicsFrameOutput, appendGraphics);
+                    if (graphicsContext is not null && bufferedGraphicsPresenter is null)
                     {
                         PresentGraphicsCommands(graphicsContext, metrics);
                     }
                     metrics.RenderHostTicks = Math.Max(0, Stopwatch.GetTimestamp() - t0);
                     metrics.EndRenderFrame(renderStartTimestamp, Stopwatch.GetTimestamp());
+                    PublishFrameDiagnostics(metrics);
                 }
                 else
                 {
-                    _inlineHost.Render(buffer, wantsCursor, cursorX, cursorY, hasGraphicsFrameOutput, writer => PresentGraphicsCommands(bufferedGraphicsPresenter!, graphicsContext, writer, metrics: null));
-                    if (bufferedGraphicsPresenter is null)
+                    _inlineHost.Render(buffer, wantsCursor, cursorX, cursorY, hasGraphicsFrameOutput, appendGraphics);
+                    if (graphicsContext is not null && bufferedGraphicsPresenter is null)
                     {
                         PresentGraphicsCommands(graphicsContext, metrics: null);
                     }
@@ -2156,6 +2295,11 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
 
     private void CompleteRenderInvalidationState()
     {
+        if (_deferredFullRepaintRequest)
+        {
+            _fullscreenHost?.Reset();
+        }
+
         _forceNextFullRepaint = _deferredFullRepaintRequest;
         _deferredFullRepaintRequest = false;
         _isRendering = false;
@@ -2290,30 +2434,48 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
             _terminal,
             hostKind,
             viewportBounds,
-            _renderFrameIndex,
+            unchecked((int)_renderFrameIndex),
             textRepaintBounds,
-            ToGraphicsTextFrameKind(sceneRenderMode));
+            ToGraphicsTextFrameKind(sceneRenderMode))
+        {
+            WillClearTextScreen = hostKind == TerminalHostKind.Fullscreen &&
+                _fullscreenHost?.WillClear(viewportBounds.Width, viewportBounds.Height) == true
+        };
 
-    private bool HasPendingGraphicsOutput(IBufferedTerminalGraphicsPresenter? presenter, TerminalGraphicsPresentContext context, DebugOverlayMetrics? metrics)
+    private bool HasPendingGraphicsOutput(IBufferedTerminalGraphicsPresenter? presenter, TerminalGraphicsPresentContext? context, DebugOverlayMetrics? metrics)
     {
         metrics?.RecordGraphicsPresenter(_options.GraphicsPresenter, presenter is not null);
-        if (presenter is null)
+        if (presenter is null || context is null)
         {
             metrics?.RecordGraphicsHasPendingOutput(false, 0);
             return false;
         }
 
-        if (metrics is null)
+        // Text can be invalidated during this call only: the text diff runs right after it.
+        bool hasPendingOutput;
+        var t0 = metrics is null ? 0 : Stopwatch.GetTimestamp();
+        context.TextInvalidationHost = context.HostKind == TerminalHostKind.Fullscreen ? _fullscreenHost : null;
+        try
         {
-            return presenter.HasPendingOutput(_graphicsCommands, context);
+            hasPendingOutput = presenter.HasPendingOutput(_graphicsCommands, context);
+        }
+        finally
+        {
+            context.TextInvalidationHost = null;
         }
 
-        var t0 = Stopwatch.GetTimestamp();
-        var hasPendingOutput = presenter.HasPendingOutput(_graphicsCommands, context);
-        metrics.RecordGraphicsHasPendingOutput(hasPendingOutput, Math.Max(0, Stopwatch.GetTimestamp() - t0));
-        metrics.RecordGraphicsPresenter(_options.GraphicsPresenter, buffered: true);
+        if (metrics is not null)
+        {
+            metrics.RecordGraphicsHasPendingOutput(hasPendingOutput, Math.Max(0, Stopwatch.GetTimestamp() - t0));
+            metrics.RecordGraphicsPresenter(_options.GraphicsPresenter, buffered: true);
+        }
+
         return hasPendingOutput;
     }
+
+    private Action<AnsiWriter> CreateGraphicsFrameWriter(IBufferedTerminalGraphicsPresenter presenter,
+        TerminalGraphicsPresentContext context, DebugOverlayMetrics? metrics) =>
+        writer => PresentGraphicsCommands(presenter, context, writer, metrics);
 
     private void PresentGraphicsCommands(TerminalGraphicsPresentContext context, DebugOverlayMetrics? metrics)
     {
@@ -3304,11 +3466,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
 
         if (_options.ToggleDebugOverlayGesture.Matches(keyEvent))
         {
-            _debugOverlayVisible = !_debugOverlayVisible;
-            _debugOverlayMetrics = _debugOverlayVisible ? new DebugOverlayMetrics() : null;
-            _fullscreenHost?.SetMetricsSink(_debugOverlayMetrics);
-            _inlineHost?.SetMetricsSink(_debugOverlayMetrics);
-            RequestRender();
+            IsDebugOverlayVisible = !_debugOverlayVisible;
             return;
         }
 

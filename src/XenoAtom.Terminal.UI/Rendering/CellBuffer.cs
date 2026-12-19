@@ -221,6 +221,10 @@ public sealed class CellBuffer
     /// <summary>
     /// Sets a cell at the given position with an associated hyperlink token.
     /// </summary>
+    /// <remarks>
+    /// A glyph two cells wide also takes the cell to the right. Writing over one cell of a wide glyph blanks its other
+    /// cell, so that no half glyph is left in the buffer.
+    /// </remarks>
     /// <param name="x">The x coordinate (column).</param>
     /// <param name="y">The y coordinate (row).</param>
     /// <param name="rune">The glyph to write.</param>
@@ -240,23 +244,14 @@ public sealed class CellBuffer
         }
 
         var index = (y * Width) + x;
+        BlankWideGlyphLeadBefore(index, x);
         _scalars[index] = rune.Value;
         var under = _cells[index].WithoutContinuation();
         var overlay = style.WithoutContinuation();
         var mergedStyle = ApplyAlphaBlending(overlay.MergeUnspecified(under), overlay, under);
         _cells[index] = mergedStyle;
         _hyperlinks[index] = hyperlinkToken;
-
-        if (width > 1 && x + 1 < Width)
-        {
-            if (!_clipRect.Contains(x + 1, y))
-            {
-                return;
-            }
-            _scalars[index + 1] = ' ';
-            _cells[index + 1] = mergedStyle.WithContinuation();
-            _hyperlinks[index + 1] = hyperlinkToken;
-        }
+        SetContinuation(index, x, y, width, mergedStyle, hyperlinkToken);
     }
 
     /// <summary>
@@ -312,24 +307,65 @@ public sealed class CellBuffer
         }
 
         var index = (y * Width) + x;
+        BlankWideGlyphLeadBefore(index, x);
         _scalars[index] = token;
         var under = _cells[index].WithoutContinuation();
         var overlay = style.WithoutContinuation();
         var mergedStyle = ApplyAlphaBlending(overlay.MergeUnspecified(under), overlay, under);
         _cells[index] = mergedStyle;
         _hyperlinks[index] = hyperlinkToken;
+        SetContinuation(index, x, y, width, mergedStyle, hyperlinkToken);
+    }
 
-        if (width > 1 && x + 1 < Width)
+    // A wide glyph owns two cells, and a terminal cannot keep half of one: a write over one of its cells blanks the
+    // other, also outside the clip (as ClearCurrentClip does). Otherwise the buffer keeps a first cell that the renderer
+    // writes over its neighbor, or a second cell that it skips.
+
+    /// <summary>
+    /// Blanks the first cell of the wide glyph whose second cell, at <paramref name="index"/>, is being replaced.
+    /// </summary>
+    private void BlankWideGlyphLeadBefore(int index, int x)
+    {
+        if (x > 0 && _cells[index].IsContinuation)
         {
-            if (!_clipRect.Contains(x + 1, y))
-            {
-                return;
-            }
-
-            _scalars[index + 1] = ' ';
-            _cells[index + 1] = mergedStyle.WithContinuation();
-            _hyperlinks[index + 1] = hyperlinkToken;
+            _scalars[index - 1] = ' ';
         }
+    }
+
+    /// <summary>
+    /// Blanks the second cell of the wide glyph whose first cell, at <paramref name="index"/>, is being replaced.
+    /// </summary>
+    private void BlankWideGlyphContinuationAfter(int index, int x)
+    {
+        if (x + 1 < Width && _cells[index + 1].IsContinuation)
+        {
+            _scalars[index + 1] = ' ';
+            _cells[index + 1] = _cells[index + 1].WithoutContinuation();
+        }
+    }
+
+    /// <summary>
+    /// Completes the write of a glyph at <paramref name="index"/>: writes the second cell of a wide glyph, or frees the
+    /// one of the wide glyph a narrow glyph replaced.
+    /// </summary>
+    private void SetContinuation(int index, int x, int y, int width, Style leadStyle, ulong hyperlinkToken)
+    {
+        if (width <= 1)
+        {
+            BlankWideGlyphContinuationAfter(index, x);
+            return;
+        }
+
+        // A second cell outside the clip is left as it is: it stays the second cell of this glyph when it already was.
+        if (x + 1 >= Width || !_clipRect.Contains(x + 1, y))
+        {
+            return;
+        }
+
+        BlankWideGlyphContinuationAfter(index + 1, x + 1);
+        _scalars[index + 1] = ' ';
+        _cells[index + 1] = leadStyle.WithContinuation();
+        _hyperlinks[index + 1] = hyperlinkToken;
     }
 
     /// <summary>
@@ -678,6 +714,122 @@ public sealed class CellBuffer
         var w = Math.Max(0, x1 - x0);
         var h = Math.Max(0, y1 - y0);
         return new Rectangle(x0, y0, w, h);
+    }
+
+    /// <summary>Returns a read-only view over this buffer.</summary>
+    /// <returns>A view that reads the cells of this buffer: it is not a copy and shows later writes.</returns>
+    public ReadOnlyCellBuffer AsReadOnly() => new(this);
+
+    /// <summary>Reads one glyph cell, including the occupied width and style.</summary>
+    /// <param name="x">The zero-based column.</param>
+    /// <param name="y">The zero-based row.</param>
+    /// <returns>The glyph cell at the specified position.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">A coordinate is outside the buffer.</exception>
+    public TerminalGlyphCell GetCell(int x, int y)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(x);
+        ArgumentOutOfRangeException.ThrowIfNegative(y);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(x, Width);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(y, Height);
+        return ReadGlyphCell(y * Width + x, (y + 1) * Width);
+    }
+
+    /// <summary>Copies one row into caller-owned storage without allocating strings for individual Unicode scalars.</summary>
+    /// <param name="y">The zero-based row.</param>
+    /// <param name="destination">Storage for at least Width cells. Extra elements are untouched.</param>
+    /// <exception cref="ArgumentOutOfRangeException">The row is outside the buffer.</exception>
+    /// <exception cref="ArgumentException">The destination is too short.</exception>
+    public void CopyRow(int y, Span<TerminalGlyphCell> destination)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(y);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(y, Height);
+        if (destination.Length < Width)
+        {
+            throw new ArgumentException("The destination must hold the full row.", nameof(destination));
+        }
+
+        var start = y * Width;
+        var end = start + Width;
+        for (var x = 0; x < Width; x++)
+        {
+            destination[x] = ReadGlyphCell(start + x, end);
+        }
+    }
+
+    private TerminalGlyphCell ReadGlyphCell(int index, int rowEnd)
+    {
+        var style = _cells[index];
+        if (style.IsContinuation)
+        {
+            return new TerminalGlyphCell(new Rune(' '), null, style.WithoutContinuation(), 0);
+        }
+
+        var width = index + 1 < rowEnd && _cells[index + 1].IsContinuation ? 2 : 1;
+        var scalar = _scalars[index];
+        if (scalar < 0 && TryGetTextElement(scalar, out var grapheme, out _))
+        {
+            return new TerminalGlyphCell(default, grapheme, style, width);
+        }
+
+        return new TerminalGlyphCell(new Rune(scalar > 0 ? scalar : ' '), null, style, width);
+    }
+
+    /// <summary>Gets the text of one row, preserving trailing spaces and omitting continuation cells.</summary>
+    /// <param name="y">The zero-based row.</param>
+    /// <returns>The row text.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">The row is outside the buffer.</exception>
+    public string GetLine(int y)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(y);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(y, Height);
+        var builder = new StringBuilder(Width);
+        AppendRowText(y, builder);
+        return builder.ToString();
+    }
+
+    /// <summary>Gets the buffer text, with rows separated by newline characters.</summary>
+    /// <returns>The buffer text.</returns>
+    public string GetText()
+    {
+        var builder = new StringBuilder((Width + 1) * Height);
+        for (var y = 0; y < Height; y++)
+        {
+            if (y != 0)
+            {
+                builder.Append('\n');
+            }
+            AppendRowText(y, builder);
+        }
+        return builder.ToString();
+    }
+
+    private void AppendRowText(int y, StringBuilder builder)
+    {
+        Span<char> runeBuffer = stackalloc char[2];
+        var start = y * Width;
+        var end = start + Width;
+        for (var index = start; index < end; index++)
+        {
+            if (_cells[index].IsContinuation)
+            {
+                continue;
+            }
+
+            var scalar = _scalars[index];
+            if (scalar < 0 && TryGetTextElement(scalar, out var text, out _))
+            {
+                builder.Append(text);
+            }
+            else if (scalar <= 0)
+            {
+                builder.Append(' ');
+            }
+            else
+            {
+                var written = new Rune(scalar).EncodeToUtf16(runeBuffer);
+                builder.Append(runeBuffer[..written]);
+            }
+        }
     }
 
     /// <summary>

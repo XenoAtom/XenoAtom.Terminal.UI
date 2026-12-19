@@ -154,7 +154,7 @@ public sealed class TerminalUiGeneratorTests
         Assert.IsTrue(generatedSources.Any(s => s.Contains("BindingManager.Current.GetValue(this", StringComparison.Ordinal)), "Expected generated binding accessors.");
         Assert.IsTrue(generatedSources.Any(s => s.Contains("return global::XenoAtom.Terminal.UI.BindingManager.Current.GetValue(this, ref _content, __Content__BindingAccessor.Instance);", StringComparison.Ordinal)), "Expected generated Visual bindable getter tracking.");
         Assert.IsFalse(generatedSources.Any(s => s.Contains("IPullBindingSource", StringComparison.Ordinal)), "Did not expect generated pull-on-read checks.");
-        Assert.IsTrue(generatedSources.Any(s => s.Contains("AttachChild(updated)", StringComparison.Ordinal)), "Expected generated Visual bindable setter child attachment.");
+        Assert.IsTrue(generatedSources.Any(s => s.Contains("ReplaceChild(ref _content, updated)", StringComparison.Ordinal)), "Expected generated Visual bindable setter child replacement.");
         Assert.IsTrue(generatedSources.Any(s => s.Contains("NotifyValueChanged(this, __Content__BindingAccessor.Instance)", StringComparison.Ordinal)), "Expected generated Visual bindable setter notifications.");
         Assert.IsTrue(generatedSources.Any(s => s.Contains("public void BindCount(", StringComparison.Ordinal)), "Expected generated Bind* method for bidirectional bindings.");
         Assert.IsTrue(generatedSources.Any(s => s.Contains("RegisterBoundValue(this, __Count__BindingAccessor.Instance, binding", StringComparison.Ordinal)), "Expected generated binding synchronization registration.");

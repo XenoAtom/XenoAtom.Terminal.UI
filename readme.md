@@ -38,10 +38,12 @@ It provides a rich set of controls (TextBox, TextArea, lists, tables, dialogs…
 - **Rendering**:
   - Cell-buffer renderer + diffing, efficient batched output, synchronized output (DEC 2026)
   - Alpha-aware colors (`RGBA`) with blending support for modern UI effects
+  - Graphics presenters can ask for the text under a moved or removed graphic to be written again (`TryInvalidateText`)
 - **Generated glyph helpers**:
   - `NerdFont` exposes the official Nerd Fonts catalog as `Rune` properties, plus lookup by original glyph name, for easy use in `TextBlock`, `Markup`, and string interpolation
 - **Debug overlay**:
   - Built-in performance overlay (toggle with `F12`) to inspect frame timings, invalidation, diff output, and graphics/image presentation metrics
+  - The same counters from code (`TerminalApp.GetFrameDiagnostics()`), and the cells of the last rendered frame (`TerminalApp.Screen`) for hosts that draw or record the UI themselves
 - **Testable**:
   - `TerminalAppDriver` runs an app frame by frame over an in-memory terminal, injects keys, text, mouse and resizes through the real input path, controls time through `TimeProvider`, and reads the rendered screen cell by cell
 - **Cross-platform + AOT-friendly**: `net10.0` and NativeAOT-oriented design (built on XenoAtom.Terminal)

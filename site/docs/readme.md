@@ -64,7 +64,7 @@ See also:
 - [Markup](markup.md) (markup syntax, semantic tokens, `MarkupTextParser`)
 - [Overlays](controls/dialog.md) (dialogs, popups, backdrops, tooltips, toasts)
 - [Nerd Font icons](controls/nerdfont.md) (generated `Rune` helpers for official Nerd Fonts glyphs)
-- [Debugging](debugging.md) (debug overlay, performance metrics)
+- [Debugging](debugging.md) (debug overlay, performance metrics, frame diagnostics and reading the rendered frame from code)
 
 ## Controls reference
 
