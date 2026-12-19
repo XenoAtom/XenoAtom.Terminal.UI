@@ -23,6 +23,9 @@ public sealed class CellBufferDiffRenderer : IDisposable
     private bool _lastCursorVisible;
     private int _lastCursorX;
     private int _lastCursorY;
+    private TerminalCapabilities? _terminalCapabilities;
+    private AnsiCapabilities? _ansiCapabilities;
+    private bool _hasInvalidatedCells;
 
     internal ICellBufferDiffMetricsSink? MetricsSink { get; set; }
 
@@ -39,14 +42,15 @@ public sealed class CellBufferDiffRenderer : IDisposable
         _lastCursorVisible = false;
         _lastCursorX = 0;
         _lastCursorY = 0;
+        _hasInvalidatedCells = false;
     }
-
-    private TerminalCapabilities? _terminalCapabilities;
-    private AnsiCapabilities? _ansiCapabilities;
 
     internal bool WillClear(int width, int height) =>
         _lastScalars is null || _lastWidth != width || _lastHeight != height;
 
+    /// <summary>
+    /// Makes the next fullscreen frame rewrite the cells of <paramref name="area"/>, whether or not their content changed.
+    /// </summary>
     internal void InvalidatePreviousCells(Geometry.Rectangle area)
     {
         if (_lastScalars is not { } previous || area.Width <= 0 || area.Height <= 0)
@@ -54,15 +58,23 @@ public sealed class CellBufferDiffRenderer : IDisposable
             return;
         }
 
-        int left = Math.Clamp(area.X, 0, _lastWidth);
-        int right = Math.Clamp(area.Right, left, _lastWidth);
-        int top = Math.Clamp(area.Y, 0, _lastHeight);
-        int bottom = Math.Clamp(area.Bottom, top, _lastHeight);
-        for (int y = top; y < bottom; y++)
+        // Clip in 64 bits: X + Width of a caller-provided rectangle can overflow.
+        var left = Math.Clamp(area.X, 0, _lastWidth);
+        var right = (int)Math.Clamp((long)area.X + area.Width, left, _lastWidth);
+        var top = Math.Clamp(area.Y, 0, _lastHeight);
+        var bottom = (int)Math.Clamp((long)area.Y + area.Height, top, _lastHeight);
+        if (right == left || bottom == top)
+        {
+            return;
+        }
+
+        for (var y = top; y < bottom; y++)
         {
             // Previous scalars only participate in equality checks. This value cannot be a glyph or text-element ID.
             previous.AsSpan(y * _lastWidth + left, right - left).Fill(int.MinValue);
         }
+
+        _hasInvalidatedCells = true;
     }
 
     /// <inheritdoc />
@@ -131,7 +143,6 @@ public sealed class CellBufferDiffRenderer : IDisposable
         var lastCells = _lastCells!;
         var lastHyperlinks = _lastHyperlinks!;
 
-        Span<char> runeBuffer = stackalloc char[2];
         var anyCellChanges = forceFull;
         var hasOutput = false;
         var cursorSuppressed = false;
@@ -167,112 +178,77 @@ public sealed class CellBufferDiffRenderer : IDisposable
             BeginOutput();
         }
 
+        // Cells invalidated by a graphics presenter are repaired run by run: the cells between two repairs can lie under
+        // graphics that are still displayed and must not be rewritten. A run cannot be positioned without cursor
+        // addressing, so the row is then written as a single span, like any other change.
+        var exactRuns = _hasInvalidatedCells && !forceFull && _ansiCapabilities.AnsiEnabled;
+        _hasInvalidatedCells = false;
+
         for (var y = 0; y < height; y++)
         {
             var rowIndex = y * width;
-            for (var scan = 0; scan < width;)
-            {
-                var firstChanged = scan;
-                if (!forceFull)
-                {
-                    while (firstChanged < width &&
-                           scalars[rowIndex + firstChanged] == lastScalars[rowIndex + firstChanged] &&
-                           cells[rowIndex + firstChanged] == lastCells[rowIndex + firstChanged] &&
-                           hyperlinks[rowIndex + firstChanged] == lastHyperlinks[rowIndex + firstChanged])
-                    {
-                        firstChanged++;
-                    }
-                }
+            var firstChanged = -1;
+            var lastChanged = -1;
 
-                if (firstChanged == width)
+            for (var x = 0; x < width; x++)
+            {
+                var i = rowIndex + x;
+                if (forceFull || scalars[i] != lastScalars[i] || cells[i] != lastCells[i] || hyperlinks[i] != lastHyperlinks[i])
                 {
+                    firstChanged = x;
                     break;
                 }
+            }
 
-                var lastChanged = forceFull ? width - 1 : firstChanged;
-                // Keep short gaps in one span when repositioning would cost more than rewriting them.
-                const int maxGap = 3;
-                for (var column = firstChanged + 1; !forceFull && column < width && column - lastChanged <= maxGap + 1; column++)
+            if (firstChanged < 0)
+            {
+                continue;
+            }
+
+            anyCellChanges = true;
+            for (var x = width - 1; x >= firstChanged; x--)
+            {
+                var i = rowIndex + x;
+                if (forceFull || scalars[i] != lastScalars[i] || cells[i] != lastCells[i] || hyperlinks[i] != lastHyperlinks[i])
                 {
-                    var i = rowIndex + column;
-                    if (scalars[i] != lastScalars[i] || cells[i] != lastCells[i] || hyperlinks[i] != lastHyperlinks[i])
+                    lastChanged = x;
+                    break;
+                }
+            }
+
+            if (lastChanged < 0)
+            {
+                continue;
+            }
+
+            BeginOutput();
+
+            var runStart = firstChanged;
+            while (runStart <= lastChanged)
+            {
+                var runEnd = lastChanged;
+                if (exactRuns)
+                {
+                    runEnd = runStart;
+                    while (runEnd < lastChanged && IsChanged(scalars, cells, hyperlinks, rowIndex + runEnd + 1))
                     {
-                        lastChanged = column;
+                        runEnd++;
                     }
                 }
 
-                anyCellChanges = true;
-                firstChanged = AdjustStartForWideGlyph(cells, rowIndex, firstChanged);
-                lastChanged = AdjustEndForWideGlyph(buffer, scalars, cells, rowIndex, lastChanged, width);
-                scan = lastChanged + 1;
+                var spanStart = AdjustStartForWideGlyph(cells, rowIndex, runStart);
+                var spanEnd = AdjustEndForWideGlyph(buffer, scalars, cells, rowIndex, runEnd, width);
                 if (collectMetrics)
                 {
-                    cellsTouched += (lastChanged - firstChanged) + 1;
+                    cellsTouched += (spanEnd - spanStart) + 1;
                 }
 
-                BeginOutput();
-                if (currentHyperlink != 0)
+                WriteSpan(writer, buffer, y, spanStart, spanEnd, ref currentStyle, ref currentHyperlink);
+
+                runStart = spanEnd + 1;
+                while (runStart <= lastChanged && !IsChanged(scalars, cells, hyperlinks, rowIndex + runStart))
                 {
-                    writer.EndLink();
-                    currentHyperlink = 0;
-                }
-                writer.CursorPosition(y + 1, firstChanged + 1);
-
-                var xPos = firstChanged;
-                while (xPos <= lastChanged)
-                {
-                    var i = rowIndex + xPos;
-                    var cell = cells[i];
-                    if (cell.IsContinuation)
-                    {
-                        xPos++;
-                        continue;
-                    }
-
-                    var nextStyle = MapStyle(cell);
-                    if (nextStyle != currentStyle)
-                    {
-                        writer.StyleTransition(currentStyle, nextStyle);
-                        currentStyle = nextStyle;
-                    }
-
-                    var nextHyperlink = hyperlinks[i];
-                    if (nextHyperlink != currentHyperlink)
-                    {
-                        if (currentHyperlink != 0)
-                        {
-                            writer.EndLink();
-                        }
-
-                        currentHyperlink = 0;
-                        if (nextHyperlink != 0 && buffer.TryGetHyperlinkUri(nextHyperlink, out var uri))
-                        {
-                            writer.BeginLink(uri);
-                            currentHyperlink = nextHyperlink;
-                        }
-                    }
-
-                    var scalar = scalars[i];
-                    if (scalar == 0)
-                    {
-                        writer.Write(" ");
-                        xPos++;
-                        continue;
-                    }
-
-                    if (scalar < 0 && buffer.TryGetTextElement(scalar, out var textElement, out var elementWidth))
-                    {
-                        writer.Write(textElement);
-                        xPos += Math.Max(1, elementWidth);
-                        continue;
-                    }
-
-                    var rune = new Rune(scalar);
-                    var written = rune.EncodeToUtf16(runeBuffer);
-                    writer.Write(runeBuffer[..written]);
-
-                    var runeWidth = buffer.GetRuneWidth(rune);
-                    xPos += Math.Max(1, runeWidth);
+                    runStart++;
                 }
             }
         }
@@ -341,6 +317,81 @@ public sealed class CellBufferDiffRenderer : IDisposable
         _lastCursorVisible = wantsCursor;
         _lastCursorX = cursorX;
         _lastCursorY = cursorY;
+    }
+
+    private bool IsChanged(ReadOnlySpan<int> scalars, ReadOnlySpan<Style> cells, ReadOnlySpan<ulong> hyperlinks, int index)
+        => scalars[index] != _lastScalars![index] || cells[index] != _lastCells![index] || hyperlinks[index] != _lastHyperlinks![index];
+
+    /// <summary>
+    /// Writes the cells of one row from <paramref name="first"/> to <paramref name="last"/> (both included, on glyph
+    /// boundaries) at their position.
+    /// </summary>
+    private static void WriteSpan(AnsiWriter writer, CellBuffer buffer, int y, int first, int last, ref AnsiStyle currentStyle, ref ulong currentHyperlink)
+    {
+        var scalars = buffer.UnsafeScalars;
+        var cells = buffer.UnsafeCells;
+        var hyperlinks = buffer.UnsafeHyperlinks;
+        var rowIndex = y * buffer.Width;
+        Span<char> runeBuffer = stackalloc char[2];
+
+        writer.CursorPosition(y + 1, first + 1);
+
+        var xPos = first;
+        while (xPos <= last)
+        {
+            var i = rowIndex + xPos;
+            var cell = cells[i];
+            if (cell.IsContinuation)
+            {
+                xPos++;
+                continue;
+            }
+
+            var nextStyle = MapStyle(cell);
+            if (nextStyle != currentStyle)
+            {
+                writer.StyleTransition(currentStyle, nextStyle);
+                currentStyle = nextStyle;
+            }
+
+            var nextHyperlink = hyperlinks[i];
+            if (nextHyperlink != currentHyperlink)
+            {
+                if (currentHyperlink != 0)
+                {
+                    writer.EndLink();
+                }
+
+                currentHyperlink = 0;
+                if (nextHyperlink != 0 && buffer.TryGetHyperlinkUri(nextHyperlink, out var uri))
+                {
+                    writer.BeginLink(uri);
+                    currentHyperlink = nextHyperlink;
+                }
+            }
+
+            var scalar = scalars[i];
+            if (scalar == 0)
+            {
+                writer.Write(" ");
+                xPos++;
+                continue;
+            }
+
+            if (scalar < 0 && buffer.TryGetTextElement(scalar, out var textElement, out var elementWidth))
+            {
+                writer.Write(textElement);
+                xPos += Math.Max(1, elementWidth);
+                continue;
+            }
+
+            var rune = new Rune(scalar);
+            var written = rune.EncodeToUtf16(runeBuffer);
+            writer.Write(runeBuffer[..written]);
+
+            var runeWidth = buffer.GetRuneWidth(rune);
+            xPos += Math.Max(1, runeWidth);
+        }
     }
 
     private void EnsureLastBuffers(int width, int height)

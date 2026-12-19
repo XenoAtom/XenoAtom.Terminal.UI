@@ -1229,13 +1229,14 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
     public void RequestFullRender()
     {
         VerifyAccess();
-        _fullscreenHost?.Reset();
         if (_isRendering)
         {
+            // The host is reset when this pass completes, so that the frame being rendered is not cleared halfway.
             _deferredFullRepaintRequest = true;
         }
         else
         {
+            _fullscreenHost?.Reset();
             _forceNextFullRepaint = true;
         }
 
@@ -2018,8 +2019,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
                 ? null
                 : CreateGraphicsPresentContext(viewportBounds, TerminalHostKind.Fullscreen, sceneRenderMode, textRepaintBounds);
             var bufferedGraphicsPresenter = _options.GraphicsPresenter as IBufferedTerminalGraphicsPresenter;
-            var hasGraphicsFrameOutput = bufferedGraphicsPresenter is not null &&
-                HasPendingGraphicsOutput(bufferedGraphicsPresenter, graphicsContext!, metrics);
+            var hasGraphicsFrameOutput = HasPendingGraphicsOutput(bufferedGraphicsPresenter, graphicsContext, metrics);
             var appendGraphics = hasGraphicsFrameOutput
                 ? CreateGraphicsFrameWriter(bufferedGraphicsPresenter!, graphicsContext!, metrics)
                 : null;
@@ -2119,8 +2119,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
                 ? null
                 : CreateGraphicsPresentContext(graphicsViewportBounds, TerminalHostKind.Inline, sceneRenderMode, textRepaintBounds);
             var bufferedGraphicsPresenter = _options.GraphicsPresenter as IBufferedTerminalGraphicsPresenter;
-            var hasGraphicsFrameOutput = bufferedGraphicsPresenter is not null &&
-                HasPendingGraphicsOutput(bufferedGraphicsPresenter, graphicsContext!, metrics);
+            var hasGraphicsFrameOutput = HasPendingGraphicsOutput(bufferedGraphicsPresenter, graphicsContext, metrics);
             var appendGraphics = hasGraphicsFrameOutput
                 ? CreateGraphicsFrameWriter(bufferedGraphicsPresenter!, graphicsContext!, metrics)
                 : null;
@@ -2168,6 +2167,11 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
 
     private void CompleteRenderInvalidationState()
     {
+        if (_deferredFullRepaintRequest)
+        {
+            _fullscreenHost?.Reset();
+        }
+
         _forceNextFullRepaint = _deferredFullRepaintRequest;
         _deferredFullRepaintRequest = false;
         _isRendering = false;
@@ -2310,28 +2314,35 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
                 _fullscreenHost?.WillClear(viewportBounds.Width, viewportBounds.Height) == true
         };
 
-    private bool HasPendingGraphicsOutput(IBufferedTerminalGraphicsPresenter? presenter, TerminalGraphicsPresentContext context, DebugOverlayMetrics? metrics)
+    private bool HasPendingGraphicsOutput(IBufferedTerminalGraphicsPresenter? presenter, TerminalGraphicsPresentContext? context, DebugOverlayMetrics? metrics)
     {
         metrics?.RecordGraphicsPresenter(_options.GraphicsPresenter, presenter is not null);
-        if (presenter is null)
+        if (presenter is null || context is null)
         {
             metrics?.RecordGraphicsHasPendingOutput(false, 0);
             return false;
         }
 
+        // Text can be invalidated during this call only: the text diff runs right after it.
+        bool hasPendingOutput;
+        var t0 = metrics is null ? 0 : Stopwatch.GetTimestamp();
         context.TextInvalidationHost = context.HostKind == TerminalHostKind.Fullscreen ? _fullscreenHost : null;
         try
         {
-            var t0 = metrics is null ? 0 : Stopwatch.GetTimestamp();
-            var hasPendingOutput = presenter.HasPendingOutput(_graphicsCommands, context);
-            metrics?.RecordGraphicsHasPendingOutput(hasPendingOutput, Math.Max(0, Stopwatch.GetTimestamp() - t0));
-            metrics?.RecordGraphicsPresenter(_options.GraphicsPresenter, buffered: true);
-            return hasPendingOutput;
+            hasPendingOutput = presenter.HasPendingOutput(_graphicsCommands, context);
         }
         finally
         {
             context.TextInvalidationHost = null;
         }
+
+        if (metrics is not null)
+        {
+            metrics.RecordGraphicsHasPendingOutput(hasPendingOutput, Math.Max(0, Stopwatch.GetTimestamp() - t0));
+            metrics.RecordGraphicsPresenter(_options.GraphicsPresenter, buffered: true);
+        }
+
+        return hasPendingOutput;
     }
 
     private Action<AnsiWriter> CreateGraphicsFrameWriter(IBufferedTerminalGraphicsPresenter presenter,

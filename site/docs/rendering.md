@@ -368,12 +368,30 @@ Guidelines:
 - Fill backgrounds explicitly when you want predictable inheritance (`Style.None` can inherit from what you wrote before).
 - Use `Span<T>`/`ReadOnlySpan<T>` APIs for text and avoid allocating substrings in render loops.
 
+## Graphics presenters and text repair
+
+The text renderer writes only the cells whose text or style changed. Text does not change when a graphic drawn over it moves or disappears, so a graphics presenter that needs the text back asks for it from `IBufferedTerminalGraphicsPresenter.HasPendingOutput`, before the text of the frame is written:
+
+```csharp
+public bool HasPendingOutput(GraphicsCommandBuffer current, TerminalGraphicsPresentContext context)
+{
+    if (!context.WillClearTextScreen)          // a cleared screen is rewritten entirely anyway
+    {
+        context.TryInvalidateText(previousFootprint);   // cells the graphic covered in the last frame
+    }
+
+    return HasGraphicsToWrite(current);
+}
+```
+
+- `TryInvalidateText(area)` makes the fullscreen renderer write the cells of `area` again in this frame, also when `HasPendingOutput` returns `false`. Only these cells are written (a wide glyph partly inside is written whole): the cells between two invalidated areas are left alone, so graphics still displayed there are kept.
+- It returns `false`, and does nothing, in inline mode and outside `HasPendingOutput`. A presenter that erases a region after the text is written calls `app.RequestFullRender()` instead, which repaints everything on the next frame.
+- `WillClearTextScreen` is `true` when the fullscreen renderer starts the frame from an empty screen (first frame, resize, `RequestFullRender`): the terminal is cleared, which also erases the graphics displayed there.
+
+A visual arranged over more cells than it paints, such as the window that hosts a tooltip, implements `IPaintedBoundsProvider`: a presenter reads `PaintedBounds` to keep graphics clear of the popup.
+
 ## Related
 
 - [Binding](binding.md)
 - [Layout](layout.md)
 - [Styling](styling.md)
-
-## Graphics repaint and painted bounds
-
-A buffered graphics presenter can call `context.InvalidateText(area)` during `HasPendingOutput` to repair text under its previous graphics footprint in fullscreen mode. This returns false in inline mode or outside that callback. Call it on the UI thread. `WillClearTextScreen` indicates that the fullscreen host will clear its text screen before painting. Overlays implementing `IPaintedBoundsProvider` report the actual painted region in arranged visual coordinates when it differs from their layout footprint.

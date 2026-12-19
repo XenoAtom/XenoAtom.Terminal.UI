@@ -12,6 +12,36 @@ namespace XenoAtom.Terminal.UI.Tests;
 public sealed class TooltipTests
 {
     [TestMethod]
+    public void Tooltip_ReportsThePopupItPaints()
+    {
+        var button = new Button("OK");
+        var tooltip = button.Tooltip("Tooltip text").ShowDelayMilliseconds(20);
+        using var driver = new TerminalAppTestDriver(new VStack(tooltip), TerminalHostKind.Fullscreen, new TerminalSize(30, 10));
+        driver.Tick();
+        driver.Backend.PushEvent(new TerminalMouseEvent { Kind = TerminalMouseKind.Move, X = button.Bounds.X + 1, Y = button.Bounds.Y });
+        driver.Tick(5);
+
+        var screen = new AnsiTestScreen(30, 10);
+        screen.Apply(driver.Backend.GetOutText());
+        var lines = screen.GetText().Split('\n');
+        var textRow = Array.FindIndex(lines, line => line.Contains("Tooltip text"));
+        var textColumn = lines[textRow].IndexOf("Tooltip text", StringComparison.Ordinal);
+
+        // The window is arranged over the whole screen: its painted bounds are the popup around the text.
+        var overlay = driver.App.Root.EnumerateVisualsDepthFirst().OfType<Rendering.IPaintedBoundsProvider>().Single();
+        var bounds = overlay.PaintedBounds;
+        Assert.IsLessThan(30, bounds.Width);
+        Assert.IsLessThan(10, bounds.Height);
+        Assert.IsTrue(bounds.Y < textRow && textRow < bounds.Bottom - 1, $"Row {textRow} is not inside {bounds}.");
+        Assert.IsTrue(bounds.X < textColumn && textColumn + "Tooltip text".Length < bounds.Right, $"Column {textColumn} is not inside {bounds}.");
+
+        // Once the tooltip is closed, a provider kept by a presenter no longer reports the popup.
+        driver.Backend.PushEvent(new TerminalMouseEvent { Kind = TerminalMouseKind.Move, X = 29, Y = 9 });
+        driver.Tick(5);
+        Assert.AreEqual(default(Rectangle), overlay.PaintedBounds);
+    }
+
+    [TestMethod]
     public void Visible_Tooltip_Does_Not_Keep_Animation_Scheduler_Awake()
     {
         var button = new Button("OK");
@@ -24,10 +54,6 @@ public sealed class TooltipTests
         var screen = new AnsiTestScreen(30, 10);
         screen.Apply(driver.Backend.GetOutText());
         StringAssert.Contains(screen.GetText(), "Tooltip text");
-        var overlay = driver.App.Root.EnumerateVisualsDepthFirst()
-            .OfType<Rendering.IPaintedBoundsProvider>().Single();
-        Assert.IsGreaterThan(0, overlay.PaintedBounds.Width);
-        Assert.IsLessThan(30, overlay.PaintedBounds.Width);
         Assert.AreEqual(long.MaxValue, ((Animation.IAnimatedVisual)tooltip).NextAnimationTick);
         var nextTick = typeof(TerminalApp).GetField("_nextAnimationTick", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
         Assert.AreEqual(long.MaxValue, (long)nextTick.GetValue(driver.App)!, "An idle tooltip must let the app sleep.");

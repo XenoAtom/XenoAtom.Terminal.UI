@@ -21,7 +21,7 @@ internal sealed class TooltipWindow : ContentVisual, IPaintedBoundsProvider
     private Rectangle _popupRect;
 
     /// <inheritdoc />
-    public Rectangle PaintedBounds => IsVisible ? _popupRect : default;
+    public Rectangle PaintedBounds => IsVisible && App is not null ? _popupRect : default;
 
     public TooltipWindow()
     {
