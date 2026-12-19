@@ -65,6 +65,7 @@ See also:
 - [Overlays](controls/dialog.md) (dialogs, popups, backdrops, tooltips, toasts)
 - [Nerd Font icons](controls/nerdfont.md) (generated `Rune` helpers for official Nerd Fonts glyphs)
 - [Debugging](debugging.md) (debug overlay, performance metrics, frame diagnostics and reading the rendered frame from code)
+- [Designer Metadata](designer-metadata.md) (experimental: generated factories, editable properties and child slots of the built-in controls for authoring tools)
 
 ## Controls reference
 
@@ -93,7 +94,3 @@ The `site/docs/specs` folder contains deeper design documents and implementation
 - [UI Loop & Frame Pacing Specs](specs/ui_loop_specs.md)
 - [Specs Index](specs/specs.md)
 - [Original Specs](specs/original_specs.md)
-
-### Designer metadata
-
-`XenoAtom.Terminal.UI.Design.DesignerControlCatalog.Find` exposes generated metadata for built-in visuals, including supported generic constructions. A descriptor can provide a default factory, editable properties, and conventional child attachment operations. Complex composition such as grid cells, tabs, trees, and document items uses the corresponding control APIs. Typed value access avoids boxing through `DesignerProperty<T>`. The catalog uses generated code and direct type references rather than reflection. Calling `Find` can retain all registered controls and their factories in trimmed applications.

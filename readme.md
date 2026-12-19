@@ -20,7 +20,7 @@ It provides a rich set of controls (TextBox, TextArea, lists, tables, dialogs…
   - Companion extension package: **XenoAtom.Terminal.UI.Extensions.CodeEditor.TextMateSharp** (TextMateSharp-backed syntax highlighting for `CodeEditor` and fenced Markdown code blocks)
   - Companion extension package: **XenoAtom.Terminal.UI.Extensions.Screenshot** (SkiaSharp-powered PNG/JPEG/WebP export, clipboard screenshot commands, and an embedded Nerd Font-capable default font)
   - Companion extension package: **XenoAtom.Terminal.UI.Graphics** (`Image` control with Kitty, Sixel, and iTerm2 presenters, encoded image caching, and Sixel palette/dither options)
-- **Designer metadata**: generated factories, property accessors and child slots for built-in controls.
+- **Designer metadata** (experimental): generated factories, editable properties and child slots of the built-in controls, for authoring tools, without reflection.
 - **Binding-first UI**:
   - Bindable properties, `State<T>`, automatic dependency tracking, minimal boilerplate
 - **Layout system**: consistent measure/arrange protocol (integer cell UI), panels and containers

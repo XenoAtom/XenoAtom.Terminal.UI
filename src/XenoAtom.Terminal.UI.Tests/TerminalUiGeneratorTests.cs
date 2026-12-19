@@ -16,83 +16,6 @@ namespace XenoAtom.Terminal.UI.Tests;
 public sealed class TerminalUiGeneratorTests
 {
     [TestMethod]
-    public void DesignerCatalog_ReusesDescriptorsAfterUnrelatedEdit()
-    {
-        var parseOptions = CSharpParseOptions.Default.WithLanguageVersion(LanguageVersion.Preview);
-        var declarations = CSharpSyntaxTree.ParseText("""
-            namespace XenoAtom.Terminal.UI
-            {
-                public class Visual : object { }
-                namespace Controls
-                {
-                    public sealed class Probe : Visual { public int Value { get; set; } }
-                }
-            }
-            """, parseOptions);
-        var unrelated = CSharpSyntaxTree.ParseText("internal class Helper { int M() => 1; }", parseOptions);
-        var compilation = CSharpCompilation.Create("XenoAtom.Terminal.UI",
-            [declarations, unrelated], [MetadataReference.CreateFromFile(typeof(object).Assembly.Location)]);
-        GeneratorDriver driver = CSharpGeneratorDriver.Create(
-            [new TerminalUiGenerator().AsSourceGenerator()], parseOptions: parseOptions,
-            driverOptions: new GeneratorDriverOptions(IncrementalGeneratorOutputKind.None, trackIncrementalGeneratorSteps: true));
-
-        driver = driver.RunGenerators(compilation);
-        var initial = GetCatalog(driver);
-
-        var changedHelper = CSharpSyntaxTree.ParseText("internal class Helper { int M() => 2; }", parseOptions);
-        compilation = compilation.ReplaceSyntaxTree(unrelated, changedHelper);
-        driver = driver.RunGenerators(compilation);
-        Assert.AreEqual(initial, GetCatalog(driver));
-        var steps = driver.GetRunResult().Results.Single().TrackedSteps["DesignerCatalogInputs"];
-        Assert.IsTrue(steps.SelectMany(step => step.Outputs).All(output =>
-            output.Reason is IncrementalStepRunReason.Cached or IncrementalStepRunReason.Unchanged));
-
-        var changedControl = CSharpSyntaxTree.ParseText(declarations.ToString().Replace("int Value", "bool Value"), parseOptions);
-        driver = driver.RunGenerators(compilation.ReplaceSyntaxTree(declarations, changedControl));
-        Assert.Contains("DesignerProperty<bool>", GetCatalog(driver));
-
-        static string GetCatalog(GeneratorDriver driver) => driver.GetRunResult().Results.Single().GeneratedSources
-            .Single(source => source.HintName == "DesignerControlCatalog.g.cs").SourceText.ToString();
-    }
-
-    [TestMethod]
-    public void DesignerCatalog_SkipsConsumersAndResolvesInheritedMembers()
-    {
-        var parseOptions = CSharpParseOptions.Default.WithLanguageVersion(LanguageVersion.Preview);
-        var declarations = CSharpSyntaxTree.ParseText("""
-            namespace XenoAtom.Terminal.UI
-            {
-                public abstract class Visual { }
-                namespace Controls
-                {
-                    public abstract class Base : Visual
-                    {
-                        public virtual int Value { get; set; }
-                        public required int RequiredField;
-                    }
-                    public sealed class Unregistered<T> : Visual { }
-                    public sealed class Probe : Base
-                    {
-                        public override int Value => base.Value;
-                    }
-                }
-            }
-            """, parseOptions);
-        var compilation = CSharpCompilation.Create("XenoAtom.Terminal.UI", [declarations],
-            [MetadataReference.CreateFromFile(typeof(object).Assembly.Location)]);
-        GeneratorDriver driver = CSharpGeneratorDriver.Create([new TerminalUiGenerator().AsSourceGenerator()], parseOptions: parseOptions);
-        driver = driver.RunGenerators(compilation);
-        var catalog = driver.GetRunResult().Results.Single().GeneratedSources.Single(source => source.HintName == "DesignerControlCatalog.g.cs").SourceText.ToString();
-        Assert.Contains("Property_Value", catalog);
-        var registrationDiagnostic = driver.GetRunResult().Diagnostics.Single(diagnostic => diagnostic.Id == "XATUI009");
-        Assert.Contains("XenoAtom.Terminal.UI.Controls.Unregistered", registrationDiagnostic.GetMessage());
-        Assert.Contains("DesignerCatalogEmitter.DescribeType", registrationDiagnostic.GetMessage());
-        Assert.DoesNotContain("new global::XenoAtom.Terminal.UI.Controls.Probe()", catalog);
-        driver = driver.RunGenerators(compilation.WithAssemblyName("Consumer"));
-        Assert.IsFalse(driver.GetRunResult().Results.Single().GeneratedSources.Any(source => source.HintName == "DesignerControlCatalog.g.cs"));
-    }
-
-    [TestMethod]
     public void Generates_Bindings_And_RoutedEvents()
     {
         const string source = """
@@ -325,7 +248,7 @@ public sealed class TerminalUiGeneratorTests
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
     }
 
-    private static IEnumerable<MetadataReference> GetTrustedPlatformAssembliesReferences()
+    internal static IEnumerable<MetadataReference> GetTrustedPlatformAssembliesReferences()
     {
         var tpa = (string?)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES");
         Assert.IsNotNull(tpa, "TRUSTED_PLATFORM_ASSEMBLIES is required to build the Roslyn test compilation.");

@@ -27,10 +27,11 @@ public sealed partial class TerminalUiGenerator : IIncrementalGenerator
 
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
-        var designerEntries = context.CompilationProvider
-            .SelectMany(static (compilation, token) => DesignerCatalogEmitter.Describe(compilation, token));
-        context.RegisterSourceOutput(designerEntries.Collect().WithTrackingName("DesignerCatalogInputs"), static (spc, entries) =>
-            DesignerCatalogEmitter.Emit(spc, entries));
+        // The catalog is only generated for the library itself: any other project stops at the assembly name.
+        var designerCatalog = context.CompilationProvider
+            .Select(static (compilation, token) => DesignerCatalogModel.Create(compilation, token))
+            .WithTrackingName("DesignerCatalogModel");
+        context.RegisterSourceOutput(designerCatalog, static (spc, model) => DesignerCatalogEmitter.Emit(spc, model));
 
         var bindableProperties = context.SyntaxProvider
             .ForAttributeWithMetadataName(
@@ -451,7 +452,17 @@ public sealed partial class TerminalUiGenerator : IIncrementalGenerator
                     continue;
                 }
 
-                return HasNoVisualAttach(attribute);
+                foreach (var named in attribute.NamedArguments)
+                {
+                    if (!string.Equals(named.Key, "NoVisualAttach", StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
+                    return named.Value.Value is bool b && b;
+                }
+
+                return false;
             }
 
             return false;
@@ -527,9 +538,6 @@ public sealed partial class TerminalUiGenerator : IIncrementalGenerator
         }
         return IsOrInheritsFrom(type, visualType);
     }
-
-    internal static bool HasNoVisualAttach(AttributeData attribute) =>
-        attribute.NamedArguments.Any(argument => argument.Key == "NoVisualAttach" && argument.Value.Value is true);
 
     internal static bool IsOrInheritsFrom(ITypeSymbol type, INamedTypeSymbol baseType)
     {
