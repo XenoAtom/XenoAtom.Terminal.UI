@@ -37,6 +37,7 @@ It provides a rich set of controls (TextBox, TextArea, lists, tables, dialogs…
 - **Rendering**:
   - Cell-buffer renderer + diffing, efficient batched output, synchronized output (DEC 2026)
   - Alpha-aware colors (`RGBA`) with blending support for modern UI effects
+  - Graphics presenters can ask for the text under a moved or removed graphic to be written again (`TryInvalidateText`)
 - **Generated glyph helpers**:
   - `NerdFont` exposes the official Nerd Fonts catalog as `Rune` properties, plus lookup by original glyph name, for easy use in `TextBlock`, `Markup`, and string interpolation
 - **Debug overlay**:

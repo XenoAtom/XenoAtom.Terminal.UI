@@ -16,9 +16,12 @@ namespace XenoAtom.Terminal.UI.Controls;
 /// <remarks>
 /// Tooltips are hosted through the window layer, but they must not steal focus or intercept pointer events.
 /// </remarks>
-internal sealed class TooltipWindow : ContentVisual
+internal sealed class TooltipWindow : ContentVisual, IPaintedBoundsProvider
 {
     private Rectangle _popupRect;
+
+    /// <inheritdoc />
+    public Rectangle PaintedBounds => IsVisible && App is not null ? _popupRect : default;
 
     public TooltipWindow()
     {

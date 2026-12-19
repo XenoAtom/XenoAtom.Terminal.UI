@@ -96,6 +96,57 @@ public sealed class TerminalGraphicsPresentContext
     /// Gets the text-scene render mode for the frame.
     /// </summary>
     public TerminalGraphicsTextFrameKind TextFrameKind { get; }
+
+    /// <summary>
+    /// Gets a value indicating whether the fullscreen text renderer starts this frame from an empty screen: it clears the
+    /// terminal, which also erases the graphics displayed there, and writes every cell.
+    /// </summary>
+    /// <remarks>
+    /// This is the case for the first frame, after a resize and after <see cref="TerminalApp.RequestFullRender"/>. It is
+    /// always <see langword="false"/> in inline mode.
+    /// </remarks>
+    public bool WillClearTextScreen { get; internal init; }
+
+    internal Hosting.FullscreenHost? TextInvalidationHost { get; set; }
+
+    /// <summary>
+    /// Asks the fullscreen text renderer to write the cells of <paramref name="area"/> again in this frame, whether or
+    /// not their text changed.
+    /// </summary>
+    /// <param name="area">
+    /// The cells to write again, in viewport coordinates (see <see cref="ViewportBounds"/>). The part outside the viewport
+    /// is ignored, and a wide glyph partly inside is written whole.
+    /// </param>
+    /// <returns>
+    /// <see langword="true"/> when the request is accepted: in fullscreen mode, during
+    /// <see cref="IBufferedTerminalGraphicsPresenter.HasPendingOutput"/>. <see langword="false"/> in inline mode and at any
+    /// other time, when the text of this frame is already written.
+    /// </returns>
+    /// <remarks>
+    /// <para>
+    /// The text renderer only writes the cells whose text or style changed. A presenter that moved or removed a graphic
+    /// uses this method to restore the text of the cells the graphic covered, since they did not change. Only these cells
+    /// are written: the cells between two invalidated areas are left as they are, so graphics still displayed there are
+    /// kept.
+    /// </para>
+    /// <para>
+    /// The cells are written with the text of this frame even when <c>HasPendingOutput</c> returns
+    /// <see langword="false"/>. When the area cannot be invalidated (a presenter that erases after the text is written),
+    /// <see cref="TerminalApp.RequestFullRender"/> repaints everything on the next frame instead.
+    /// </para>
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">Called outside the UI thread.</exception>
+    public bool TryInvalidateText(Rectangle area)
+    {
+        App.VerifyAccess();
+        if (TextInvalidationHost is not { } host)
+        {
+            return false;
+        }
+
+        host.InvalidatePreviousCells(area);
+        return true;
+    }
 }
 
 /// <summary>

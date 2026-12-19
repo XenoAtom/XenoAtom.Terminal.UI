@@ -183,6 +183,29 @@ public sealed class TerminalAppDebugOverlayTests
         StringAssert.Contains(output, "payload 2.0KiB");
     }
 
+    [TestMethod]
+    public void DebugOverlay_ReportsANonBufferedGraphicsPresenter()
+    {
+        var presenter = new DiagnosticsGraphicsPresenter();
+        using var driver = new TerminalAppTestDriver(
+            new TextBlock("Hello"),
+            TerminalHostKind.Fullscreen,
+            new TerminalSize(120, 30),
+            new TerminalAppOptions { GraphicsPresenter = presenter });
+
+        driver.Tick();
+        driver.Backend.PushEvent(new TerminalKeyEvent { Key = TerminalKey.F12 });
+        driver.Tick();
+
+        // The overlay is composed before the presenter presents: the presenter must be known by then.
+        StringAssert.Contains(driver.Backend.GetOutText(), "Gfx: plain-image");
+        var metrics = driver.App.DebugOverlayMetrics;
+        Assert.IsNotNull(metrics);
+        Assert.IsTrue(metrics.GraphicsPresenterConfigured);
+        Assert.IsFalse(metrics.GraphicsPresenterBuffered);
+        Assert.IsTrue(presenter.PresentCalls > 0);
+    }
+
     private static void RequestRender(TerminalApp app)
     {
         typeof(TerminalApp)
@@ -192,6 +215,29 @@ public sealed class TerminalAppDebugOverlayTests
 
     private static TerminalImageSource CreateRedPixelSource()
         => TerminalImageSource.FromRgba32(new byte[] { 255, 0, 0, 255 }, 1, 1, "red-pixel");
+
+    private sealed class DiagnosticsGraphicsPresenter : ITerminalGraphicsPresenter, ITerminalGraphicsPresenterDiagnostics
+    {
+        public int PresentCalls { get; private set; }
+
+        public TerminalGraphicsCapabilities Capabilities => TerminalGraphicsCapabilities.None;
+
+        public ValueTask PresentAsync(GraphicsCommandBuffer current, TerminalGraphicsPresentContext context, CancellationToken cancellationToken = default)
+        {
+            PresentCalls++;
+            return ValueTask.CompletedTask;
+        }
+
+        public TerminalGraphicsPresenterDiagnostics GetDiagnosticsSnapshot() => new() { Name = "plain-image" };
+
+        public void Reset()
+        {
+        }
+
+        public void Dispose()
+        {
+        }
+    }
 
     private sealed class DiagnosticsBufferedGraphicsPresenter : IBufferedTerminalGraphicsPresenter, ITerminalGraphicsPresenterDiagnostics
     {
