@@ -680,6 +680,122 @@ public sealed class CellBuffer
         return new Rectangle(x0, y0, w, h);
     }
 
+    /// <summary>Returns a read-only view over this buffer.</summary>
+    /// <returns>A view that reads the cells of this buffer: it is not a copy and shows later writes.</returns>
+    public ReadOnlyCellBuffer AsReadOnly() => new(this);
+
+    /// <summary>Reads one glyph cell, including the occupied width and style.</summary>
+    /// <param name="x">The zero-based column.</param>
+    /// <param name="y">The zero-based row.</param>
+    /// <returns>The glyph cell at the specified position.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">A coordinate is outside the buffer.</exception>
+    public TerminalGlyphCell GetCell(int x, int y)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(x);
+        ArgumentOutOfRangeException.ThrowIfNegative(y);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(x, Width);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(y, Height);
+        return ReadGlyphCell(y * Width + x, (y + 1) * Width);
+    }
+
+    /// <summary>Copies one row into caller-owned storage without allocating strings for individual Unicode scalars.</summary>
+    /// <param name="y">The zero-based row.</param>
+    /// <param name="destination">Storage for at least Width cells. Extra elements are untouched.</param>
+    /// <exception cref="ArgumentOutOfRangeException">The row is outside the buffer.</exception>
+    /// <exception cref="ArgumentException">The destination is too short.</exception>
+    public void CopyRow(int y, Span<TerminalGlyphCell> destination)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(y);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(y, Height);
+        if (destination.Length < Width)
+        {
+            throw new ArgumentException("The destination must hold the full row.", nameof(destination));
+        }
+
+        var start = y * Width;
+        var end = start + Width;
+        for (var x = 0; x < Width; x++)
+        {
+            destination[x] = ReadGlyphCell(start + x, end);
+        }
+    }
+
+    private TerminalGlyphCell ReadGlyphCell(int index, int rowEnd)
+    {
+        var style = _cells[index];
+        if (style.IsContinuation)
+        {
+            return new TerminalGlyphCell(new Rune(' '), null, style.WithoutContinuation(), 0);
+        }
+
+        var width = index + 1 < rowEnd && _cells[index + 1].IsContinuation ? 2 : 1;
+        var scalar = _scalars[index];
+        if (scalar < 0 && TryGetTextElement(scalar, out var grapheme, out _))
+        {
+            return new TerminalGlyphCell(default, grapheme, style, width);
+        }
+
+        return new TerminalGlyphCell(new Rune(scalar > 0 ? scalar : ' '), null, style, width);
+    }
+
+    /// <summary>Gets the text of one row, preserving trailing spaces and omitting continuation cells.</summary>
+    /// <param name="y">The zero-based row.</param>
+    /// <returns>The row text.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">The row is outside the buffer.</exception>
+    public string GetLine(int y)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(y);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(y, Height);
+        var builder = new StringBuilder(Width);
+        AppendRowText(y, builder);
+        return builder.ToString();
+    }
+
+    /// <summary>Gets the buffer text, with rows separated by newline characters.</summary>
+    /// <returns>The buffer text.</returns>
+    public string GetText()
+    {
+        var builder = new StringBuilder((Width + 1) * Height);
+        for (var y = 0; y < Height; y++)
+        {
+            if (y != 0)
+            {
+                builder.Append('\n');
+            }
+            AppendRowText(y, builder);
+        }
+        return builder.ToString();
+    }
+
+    private void AppendRowText(int y, StringBuilder builder)
+    {
+        Span<char> runeBuffer = stackalloc char[2];
+        var start = y * Width;
+        var end = start + Width;
+        for (var index = start; index < end; index++)
+        {
+            if (_cells[index].IsContinuation)
+            {
+                continue;
+            }
+
+            var scalar = _scalars[index];
+            if (scalar < 0 && TryGetTextElement(scalar, out var text, out _))
+            {
+                builder.Append(text);
+            }
+            else if (scalar <= 0)
+            {
+                builder.Append(' ');
+            }
+            else
+            {
+                var written = new Rune(scalar).EncodeToUtf16(runeBuffer);
+                builder.Append(runeBuffer[..written]);
+            }
+        }
+    }
+
     /// <summary>
     /// Converts the buffer content to ANSI markup lines.
     /// </summary>
