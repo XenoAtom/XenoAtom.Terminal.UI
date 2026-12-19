@@ -248,7 +248,7 @@ public sealed class TerminalUiGeneratorTests
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
     }
 
-    private static IEnumerable<MetadataReference> GetTrustedPlatformAssembliesReferences()
+    internal static IEnumerable<MetadataReference> GetTrustedPlatformAssembliesReferences()
     {
         var tpa = (string?)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES");
         Assert.IsNotNull(tpa, "TRUSTED_PLATFORM_ASSEMBLIES is required to build the Roslyn test compilation.");

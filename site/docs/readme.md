@@ -65,6 +65,7 @@ See also:
 - [Overlays](controls/dialog.md) (dialogs, popups, backdrops, tooltips, toasts)
 - [Nerd Font icons](controls/nerdfont.md) (generated `Rune` helpers for official Nerd Fonts glyphs)
 - [Debugging](debugging.md) (debug overlay, performance metrics, frame diagnostics and reading the rendered frame from code)
+- [Designer Metadata](designer-metadata.md) (experimental: generated factories, editable properties and child slots of the built-in controls for authoring tools)
 
 ## Controls reference
 

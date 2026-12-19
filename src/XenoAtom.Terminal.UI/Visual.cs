@@ -498,7 +498,11 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
         return true;
     }
 
-    private void VerifyCanAttachChild(Visual child)
+    /// <summary>
+    /// Throws when a visual cannot become a child of this instance: it already has a parent, or it is this instance or
+    /// one of its ancestors.
+    /// </summary>
+    internal void VerifyCanAttachChild(Visual child)
     {
         if (child.Parent is not null)
         {

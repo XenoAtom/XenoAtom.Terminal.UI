@@ -27,6 +27,12 @@ public sealed partial class TerminalUiGenerator : IIncrementalGenerator
 
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
+        // The catalog is only generated for the library itself: any other project stops at the assembly name.
+        var designerCatalog = context.CompilationProvider
+            .Select(static (compilation, token) => DesignerCatalogModel.Create(compilation, token))
+            .WithTrackingName("DesignerCatalogModel");
+        context.RegisterSourceOutput(designerCatalog, static (spc, model) => DesignerCatalogEmitter.Emit(spc, model));
+
         var bindableProperties = context.SyntaxProvider
             .ForAttributeWithMetadataName(
                 BindableAttributeMetadataName,
@@ -533,7 +539,7 @@ public sealed partial class TerminalUiGenerator : IIncrementalGenerator
         return IsOrInheritsFrom(type, visualType);
     }
 
-    private static bool IsOrInheritsFrom(ITypeSymbol type, INamedTypeSymbol baseType)
+    internal static bool IsOrInheritsFrom(ITypeSymbol type, INamedTypeSymbol baseType)
     {
         if (SymbolEqualityComparer.Default.Equals(type, baseType))
         {
