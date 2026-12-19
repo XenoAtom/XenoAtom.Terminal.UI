@@ -1243,20 +1243,10 @@ public sealed partial class TerminalUiGenerator : IIncrementalGenerator
                     sb.AppendLine();
                     if (p.IsVisualChildProperty)
                     {
-                        sb.Append(baseIndent).Append("    if (global::System.Object.ReferenceEquals(").Append(p.BackingFieldName).AppendLine(", updated))");
+                        // ReplaceChild checks the new child first, so that a refused child leaves the current one attached.
+                        sb.Append(baseIndent).Append("    if (!ReplaceChild(ref ").Append(p.BackingFieldName).AppendLine(", updated))");
                         sb.Append(baseIndent).AppendLine("    {");
                         sb.Append(baseIndent).AppendLine("        return;");
-                        sb.Append(baseIndent).AppendLine("    }");
-                        sb.AppendLine();
-                        sb.Append(baseIndent).Append("    if (").Append(p.BackingFieldName).AppendLine(" is not null)");
-                        sb.Append(baseIndent).AppendLine("    {");
-                        sb.Append(baseIndent).AppendLine("        DetachChild(" + p.BackingFieldName + ");");
-                        sb.Append(baseIndent).AppendLine("    }");
-                        sb.AppendLine();
-                        sb.Append(baseIndent).Append("    ").Append(p.BackingFieldName).AppendLine(" = updated;");
-                        sb.Append(baseIndent).AppendLine("    if (updated is not null)");
-                        sb.Append(baseIndent).AppendLine("    {");
-                        sb.Append(baseIndent).AppendLine("        AttachChild(updated);");
                         sb.Append(baseIndent).AppendLine("    }");
                         sb.AppendLine();
                         sb.Append(baseIndent).Append("    global::XenoAtom.Terminal.UI.BindingManager.Current.NotifyValueChanged(this, ").Append(p.AccessorClassName).AppendLine(".Instance);");
@@ -1300,20 +1290,10 @@ public sealed partial class TerminalUiGenerator : IIncrementalGenerator
                         sb.AppendLine();
                         sb.Append(baseIndent).AppendLine("        }");
                         sb.AppendLine();
-                        sb.Append(baseIndent).Append("        if (global::System.Object.ReferenceEquals(").Append(p.BackingFieldName).AppendLine(", updated))");
+                        // ReplaceChild checks the new child first, so that a refused child leaves the current one attached.
+                        sb.Append(baseIndent).Append("        if (!ReplaceChild(ref ").Append(p.BackingFieldName).AppendLine(", updated))");
                         sb.Append(baseIndent).AppendLine("        {");
                         sb.Append(baseIndent).AppendLine("            return;");
-                        sb.Append(baseIndent).AppendLine("        }");
-                        sb.AppendLine();
-                        sb.Append(baseIndent).Append("        if (").Append(p.BackingFieldName).AppendLine(" is not null)");
-                        sb.Append(baseIndent).AppendLine("        {");
-                        sb.Append(baseIndent).AppendLine("            DetachChild(" + p.BackingFieldName + ");");
-                        sb.Append(baseIndent).AppendLine("        }");
-                        sb.AppendLine();
-                        sb.Append(baseIndent).Append("        ").Append(p.BackingFieldName).AppendLine(" = updated;");
-                        sb.Append(baseIndent).AppendLine("        if (updated is not null)");
-                        sb.Append(baseIndent).AppendLine("        {");
-                        sb.Append(baseIndent).AppendLine("            AttachChild(updated);");
                         sb.Append(baseIndent).AppendLine("        }");
                         sb.AppendLine();
                         sb.Append(baseIndent).Append("        global::XenoAtom.Terminal.UI.BindingManager.Current.NotifyValueChanged(this, ").Append(p.AccessorClassName).AppendLine(".Instance);");

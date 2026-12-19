@@ -408,14 +408,14 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
     /// Attaches a child visual to this instance and connects it to the application if already attached.
     /// </summary>
     /// <param name="child">The child to attach.</param>
+    /// <exception cref="InvalidOperationException">
+    /// <paramref name="child"/> already has a parent, or is this instance or one of its ancestors.
+    /// </exception>
     protected void AttachChild(Visual child)
     {
         VerifyAccess();
         ArgumentNullException.ThrowIfNull(child);
-        if (child.Parent is not null)
-        {
-            throw new InvalidOperationException("The visual already has a parent.");
-        }
+        VerifyCanAttachChild(child);
 
         child.Parent = this;
 
@@ -450,6 +450,68 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
 
         // The visual tree changed; parent layout caches are no longer valid.
         MarkMeasureDirty();
+    }
+
+    /// <summary>
+    /// Replaces the child visual stored in a field of this instance: detaches the current child, stores the new one
+    /// and attaches it.
+    /// </summary>
+    /// <remarks>
+    /// The new child is checked before anything changes: when it cannot be attached, the field and the current child
+    /// are left as they were. The setters generated for <c>[Bindable]</c> visual properties use this method.
+    /// </remarks>
+    /// <typeparam name="T">The type of the child visual.</typeparam>
+    /// <param name="field">The field that stores the child.</param>
+    /// <param name="child">The new child, or <see langword="null"/> for none.</param>
+    /// <returns>
+    /// <see langword="true"/> when the child changed; <see langword="false"/> when <paramref name="field"/> already
+    /// held <paramref name="child"/>.
+    /// </returns>
+    /// <exception cref="InvalidOperationException">
+    /// <paramref name="child"/> already has a parent, or is this instance or one of its ancestors.
+    /// </exception>
+    protected bool ReplaceChild<T>(ref T field, T child) where T : Visual?
+    {
+        var current = field;
+        if (ReferenceEquals(current, child))
+        {
+            return false;
+        }
+
+        VerifyAccess();
+        if (child is not null)
+        {
+            VerifyCanAttachChild(child);
+        }
+
+        if (current is not null)
+        {
+            DetachChild(current);
+        }
+
+        field = child;
+        if (child is not null)
+        {
+            AttachChild(child);
+        }
+
+        return true;
+    }
+
+    private void VerifyCanAttachChild(Visual child)
+    {
+        if (child.Parent is not null)
+        {
+            throw new InvalidOperationException("The visual already has a parent.");
+        }
+
+        for (Visual? ancestor = this; ancestor is not null; ancestor = ancestor.Parent)
+        {
+            if (ReferenceEquals(ancestor, child))
+            {
+                throw new InvalidOperationException("A visual cannot be attached to itself or to one of its descendants.");
+            }
+        }
     }
 
     internal void AttachCollectionChild(Visual child) => AttachChild(child);

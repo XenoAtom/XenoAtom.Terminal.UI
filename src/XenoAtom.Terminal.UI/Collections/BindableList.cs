@@ -107,8 +107,9 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
             }
 
             TrackMutation();
-            _onRemoving?.Invoke(old);
+            // The new item first: when it is refused (a visual that already has a parent), the old one stays in place.
             _onAdding?.Invoke(value);
+            _onRemoving?.Invoke(old);
 
             _items[index] = value;
             BindingManager.Current.NotifyValueChanged(_owner, _accessor);
