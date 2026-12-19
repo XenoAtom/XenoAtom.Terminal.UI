@@ -145,9 +145,18 @@ public sealed class DesignerChildSlot
     {
         ArgumentNullException.ThrowIfNull(visual);
         var setChild = _setChild ?? throw NotSingle();
-        if (child is null && !AcceptsNull)
+        if (child is null)
         {
-            throw new ArgumentNullException(nameof(child), $"The slot '{Name}' cannot be cleared.");
+            if (!AcceptsNull)
+            {
+                throw new ArgumentNullException(nameof(child), $"The slot '{Name}' cannot be cleared.");
+            }
+        }
+        else if (!ReferenceEquals(_getChild!(visual), child))
+        {
+            // Checked here and not only by the control: a control that attaches the child itself, later, would
+            // otherwise accept it now and fail once the current child is gone.
+            visual.VerifyCanAttachChild(child);
         }
 
         setChild(visual, child);

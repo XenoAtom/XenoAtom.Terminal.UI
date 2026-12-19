@@ -284,8 +284,8 @@ internal sealed record DesignerCatalogModel(EquatableArray<DesignerControlModel>
         }
 
         /// <summary>
-        /// The public readable instance properties of a type, the most derived declaration of each name first, without
-        /// the ones the manifest excludes.
+        /// The public readable instance properties of a type, without the ones the manifest excludes. The most derived
+        /// public declaration of a name is the only one considered: it hides the others, also when it cannot be read.
         /// </summary>
         private IEnumerable<IPropertySymbol> GetProperties(INamedTypeSymbol type)
         {
@@ -294,8 +294,12 @@ internal sealed record DesignerCatalogModel(EquatableArray<DesignerControlModel>
             {
                 foreach (var property in current.GetMembers().OfType<IPropertySymbol>().OrderBy(static property => property.Name, StringComparer.Ordinal))
                 {
-                    if (!property.IsStatic && !property.IsIndexer && property.GetMethod?.DeclaredAccessibility == Accessibility.Public &&
-                        names.Add(property.Name) && !IsObsolete(property) && !IsExcluded(type, property.Name))
+                    if (property.IsStatic || property.IsIndexer || property.DeclaredAccessibility != Accessibility.Public || !names.Add(property.Name))
+                    {
+                        continue;
+                    }
+
+                    if (property.GetMethod?.DeclaredAccessibility == Accessibility.Public && !IsObsolete(property) && !IsExcluded(type, property.Name))
                     {
                         yield return property;
                     }

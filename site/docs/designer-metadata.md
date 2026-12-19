@@ -42,7 +42,7 @@ Descriptors are created on first use and are immutable, and reading the catalog 
 `DesignerControl` has:
 
 - `VisualType`: the type described.
-- `Create`: a factory of a default instance, or `null` when the type cannot be created without arguments.
+- `CanCreate` and `Create()`: creates a default instance. `CanCreate` is `false` for a type that is abstract or needs arguments.
 - `Properties`: the editable properties, inherited ones included. `FindProperty(name)` finds one.
 - `Slots`: the child slots, inherited ones included. `FindSlot(name)` finds one.
 - `DefaultSlot`: the slot that receives a child by default: `Children` when the control has it, otherwise `Content`, or `null`.
@@ -94,7 +94,7 @@ bottom.SetChild(dock, null);
 
 A single slot is a bindable property of type `Visual`. A plain `Visual` property refers to a visual that lives elsewhere (the `Anchor` of a `Popup`) and is not a slot. `Select<T>` and `EnumSelect<TEnum>` have no slot: they present the selected item in the content they inherit.
 
-A visual has one parent. Placing a child that already has a parent, or an ancestor of the control, throws `InvalidOperationException` and leaves the current child in place: remove the child from its current slot first.
+A visual has one parent. Placing a child that already has a parent, or the control itself or one of its ancestors, throws `InvalidOperationException` and leaves the current child in place: remove the child from its current slot first.
 
 Composition that is not a visual in a property, such as grid cells, tab pages, tree nodes, menu items or data grid columns, uses the API of the control.
 

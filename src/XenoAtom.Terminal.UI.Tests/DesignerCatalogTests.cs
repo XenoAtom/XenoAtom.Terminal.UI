@@ -72,18 +72,20 @@ public sealed class DesignerCatalogTests
     {
         foreach (var control in DesignerControlCatalog.Controls)
         {
-            if (control.Create is { } create)
+            if (control.CanCreate)
             {
-                Assert.AreEqual(control.VisualType, create().GetType());
+                Assert.AreEqual(control.VisualType, control.Create().GetType());
             }
         }
 
-        Assert.IsNull(DesignerControlCatalog.Find(typeof(Visual))!.Create);
-        Assert.IsNotNull(DesignerControlCatalog.Find(typeof(TextBlock))!.Create);
+        var visual = DesignerControlCatalog.Find(typeof(Visual))!;
+        Assert.IsFalse(visual.CanCreate);
+        Assert.Throws<InvalidOperationException>(() => visual.Create());
+        Assert.IsTrue(DesignerControlCatalog.Find(typeof(TextBlock))!.CanCreate);
 
         // A constructor whose parameters are all optional counts.
-        Assert.IsInstanceOfType<VScrollBar>(DesignerControlCatalog.Find(typeof(VScrollBar))!.Create!());
-        Assert.IsInstanceOfType<HScrollBar>(DesignerControlCatalog.Find(typeof(HScrollBar))!.Create!());
+        Assert.IsInstanceOfType<VScrollBar>(DesignerControlCatalog.Find(typeof(VScrollBar))!.Create());
+        Assert.IsInstanceOfType<HScrollBar>(DesignerControlCatalog.Find(typeof(HScrollBar))!.Create());
     }
 
     [TestMethod]
@@ -91,12 +93,12 @@ public sealed class DesignerCatalogTests
     {
         foreach (var control in DesignerControlCatalog.Controls)
         {
-            if (control.Create is not { } create)
+            if (!control.CanCreate)
             {
                 continue;
             }
 
-            var visual = create();
+            var visual = control.Create();
             foreach (var property in control.Properties)
             {
                 var value = property.GetValue(visual);
@@ -273,6 +275,30 @@ public sealed class DesignerCatalogTests
     }
 
     [TestMethod]
+    public void SingleSlot_RefusesAnOwnedChildAlsoWhenTheControlAttachesItLater()
+    {
+        // These controls store the visual and attach it to an inner host when they prepare their children.
+        foreach (var (type, name) in new[] { (typeof(PromptEditor), nameof(PromptEditor.Prompt)), (typeof(ScrollViewer), nameof(ScrollViewer.Content)), (typeof(Toast), nameof(Toast.Action)) })
+        {
+            var descriptor = DesignerControlCatalog.Find(type)!;
+            var slot = descriptor.FindSlot(name)!;
+            var parent = descriptor.Create();
+            var current = new TextBlock("current");
+            slot.SetChild(parent, current);
+
+            var owned = new TextBlock("owned");
+            _ = new Border(owned);
+            Assert.Throws<InvalidOperationException>(() => slot.SetChild(parent, owned), name);
+            Assert.Throws<InvalidOperationException>(() => slot.SetChild(parent, parent), name);
+            Assert.AreSame(current, slot.GetChild(parent), name);
+
+            // Setting the current child again changes nothing.
+            slot.SetChild(parent, current);
+            Assert.AreSame(current, slot.GetChild(parent), name);
+        }
+    }
+
+    [TestMethod]
     public void Slots_AreTheVisualsAControlHostsAndNotItsReferences()
     {
         var splitter = DesignerControlCatalog.Find(typeof(HSplitter))!;
@@ -313,14 +339,20 @@ public sealed class DesignerCatalogTests
             acceptsNull: true);
         var descriptor = new DesignerControl(typeof(CustomControl), static () => new CustomControl(), [count], [content], content);
 
-        var visual = descriptor.Create!();
+        Assert.IsTrue(descriptor.CanCreate);
+        var visual = descriptor.Create();
         descriptor.FindProperty(nameof(CustomControl.Count))!.SetValue(visual, 3);
         Assert.AreEqual(3, count.GetTypedValue(visual));
         var child = new TextBlock("child");
         descriptor.DefaultSlot!.SetChild(visual, child);
         Assert.AreSame(visual, child.Parent);
 
+        // A factory that returns another control is refused when it is used.
+        var wrongFactory = new DesignerControl(typeof(CustomControl), static () => new TextBlock(), [], [], null);
+        Assert.Throws<InvalidOperationException>(() => wrongFactory.Create());
+
         Assert.Throws<ArgumentException>(() => new DesignerControl(typeof(string), null, [], [], null));
+        Assert.Throws<ArgumentException>(() => new DesignerControl(typeof(NumberBox<>), null, [], [], null));
         Assert.Throws<ArgumentException>(() => new DesignerControl(typeof(CustomControl), null, [count, count], [], null));
         Assert.Throws<ArgumentException>(() => new DesignerControl(typeof(CustomControl), null, [], [], content));
         Assert.Throws<ArgumentException>(() => new DesignerControl(typeof(TextBlock), null, [count], [], null));

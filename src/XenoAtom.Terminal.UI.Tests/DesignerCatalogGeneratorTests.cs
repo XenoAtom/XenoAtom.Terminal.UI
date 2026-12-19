@@ -99,6 +99,11 @@ public sealed class DesignerCatalogGeneratorTests
                     public override int Value => base.Value;
                 }
 
+                public sealed class Hiding : Base
+                {
+                    public new string Value { private get; set; } = "";
+                }
+
                 public sealed class Registered<T> : Visual where T : struct { public T Item { get; set; } }
 
                 public sealed class Unregistered<T> : Visual { }
@@ -125,9 +130,14 @@ public sealed class DesignerCatalogGeneratorTests
         Assert.AreEqual(1, Count(catalog, "// global::XenoAtom.Terminal.UI.Visual.IsEnabled"));
         Assert.Contains("typeof(global::XenoAtom.Terminal.UI.Visual), false)", catalog);
 
-        // A getter-only override reads the override and writes the setter of the base.
+        // A getter-only override reads the override and writes the setter of the base, on a visual of its own type.
         Assert.Contains($"(({controls}RequiredMember)visual).@Value;", catalog);
-        Assert.Contains($"(({controls}Base)visual).@Value = value;", catalog);
+        Assert.Contains($"(({controls}Base)({controls}RequiredMember)visual).@Value = value;", catalog);
+
+        // A public property that hides an editable one and cannot be read leaves nothing of that name.
+        var hiding = catalog.Substring(catalog.IndexOf($"typeof({controls}Hiding),", StringComparison.Ordinal));
+        hiding = hiding.Substring(0, hiding.IndexOf("new DesignerChildSlot[]", StringComparison.Ordinal));
+        Assert.AreEqual(1, Count(hiding, ".Instance,"));
 
         // new T() compiles with optional parameters, and not with a required member left unset.
         Assert.Contains($"new {controls}OptionalConstructor();", catalog);

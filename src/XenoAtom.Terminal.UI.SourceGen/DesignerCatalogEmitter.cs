@@ -167,7 +167,7 @@ internal static class DesignerCatalogEmitter
                 .Append("), static visual => ((").Append(slot.GetterType).Append(")visual).@").Append(slot.Name);
             if (!slot.IsCollection)
             {
-                source.Append(", static (visual, child) => ((").Append(slot.SetterType).Append(")visual).@").Append(slot.Name).Append(" = child!, ").Append(slot.AcceptsNull ? "true" : "false");
+                source.Append(", static (visual, child) => ").Append(SetterTarget(slot.GetterType, slot.SetterType)).Append(".@").Append(slot.Name).Append(" = child!, ").Append(slot.AcceptsNull ? "true" : "false");
             }
 
             source.AppendLine(");");
@@ -175,6 +175,13 @@ internal static class DesignerCatalogEmitter
 
         source.AppendLine("    }");
     }
+
+    /// <summary>
+    /// The expression a setter is called on. A getter-only override takes its setter from a base type: the visual is
+    /// still checked against the type of the override, so that the accessor refuses a sibling of that type.
+    /// </summary>
+    private static string SetterTarget(string getterType, string setterType) =>
+        getterType == setterType ? "((" + getterType + ")visual)" : "((" + setterType + ")(" + getterType + ")visual)";
 
     private static void EmitProperty(StringBuilder source, DesignerPropertyModel property, int index)
     {
@@ -192,8 +199,8 @@ internal static class DesignerCatalogEmitter
         source.Append("        public override ").Append(property.ValueType).Append(" GetTypedValue(").Append(VisualType).Append(" visual) => ((").Append(property.GetterType)
             .Append(")visual).@").Append(property.Name).AppendLine(";");
         source.AppendLine();
-        source.Append("        public override void SetTypedValue(").Append(VisualType).Append(" visual, ").Append(property.ValueType).Append(" value) => ((").Append(property.SetterType)
-            .Append(")visual).@").Append(property.Name).AppendLine(" = value;");
+        source.Append("        public override void SetTypedValue(").Append(VisualType).Append(" visual, ").Append(property.ValueType).Append(" value) => ")
+            .Append(SetterTarget(property.GetterType, property.SetterType)).Append(".@").Append(property.Name).AppendLine(" = value;");
         source.AppendLine("    }");
     }
 }
