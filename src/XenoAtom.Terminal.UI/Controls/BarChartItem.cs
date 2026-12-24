@@ -12,7 +12,7 @@ namespace XenoAtom.Terminal.UI.Controls;
 /// <remarks>
 /// This type is primarily a state container and is not itself a <see cref="Visual"/>.
 /// </remarks>
-public sealed partial class BarChartItem : DispatcherObject, IVisualElement
+public sealed partial class BarChartItem : DispatcherObject, IVisualElement, ITrackedElement
 {
     private BarChart? _owner;
 
@@ -37,6 +37,8 @@ public sealed partial class BarChartItem : DispatcherObject, IVisualElement
     }
 
     TerminalApp? IVisualElement.App => _owner?.App;
+
+    ITrackedElement? ITrackedElement.Container => _owner;
 
     /// <summary>
     /// Gets or sets the label visual displayed for the row.

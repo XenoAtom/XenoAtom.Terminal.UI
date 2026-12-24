@@ -74,7 +74,7 @@ Every phase: failing tests first, implementation, docs, Release build and full t
 - [x] An unattached element changed on another thread: rejected, as for `State<T>`, once a run has read it
 - [x] `TabPage` keeps its record equality, and a copy made by `with` counts as created by the run
 - [x] Test: a `ComputedVisual` factory still builds once
-- [ ] Review
+- [x] Review
 
 ### Phase 4: direct scroll model
 
@@ -120,8 +120,10 @@ Every phase: failing tests first, implementation, docs, Release build and full t
 - For the same reason the dependencies of a visual only grow while the tree is measured or arranged.
 - A write is refused as a whole: the bound values are checked before their source changes.
 - Drawing runs no update and no preparation. One that never settles would otherwise ask for a frame in every frame.
-- An element carries a creation stamp, and a run ignores what is newer than its start. The stamps of all elements compare equal, so that the record `TabPage` keeps its value equality.
-- A run also ignores an existing element that it has placed in something it created: to run again would add it to a second parent.
+- An element knows the tracking scope that created it, and a run ignores the elements of its own scope while they are not attached. These scopes compare equal, so that the record `TabPage` keeps its value equality.
+- A run also ignores an existing element that is now part of something it created: to run again would add it to a second parent. This is decided when the element changes, because a control can attach its content later.
+- An element that is attached when it is read is followed, whoever created it: a control that creates a child once relies on it.
+- An element that something else in the app has read keeps belonging to the thread of the app after it is removed.
 - An element that a run has read before it was attached may be written by that run. The run is out of date and runs again.
 - A visual that changes its own children while it is measured or arranged lays them out itself. Any other change of the tree during a pass repeats the pass.
 
@@ -129,5 +131,6 @@ Every phase: failing tests first, implementation, docs, Release build and full t
 
 - Phase 0, `da86ad8`: 11 findings. 1 to 7 fixed in phase 2, 8 to 10 are steps of phase 3, 11 of phase 4.
 - Phase 1, `bdf3b61` and `1282f1c`: 5 findings and one older gap (`CodeEditor.NotifyLineVisualChanged`), all fixed in phase 2.
-- Phase 2, `328ca60` to `efc3cc0`: 12 findings, all fixed in commits of their own after phase 3.
+- Phase 2, `328ca60` to `efc3cc0`: 12 findings, all fixed in `f111f24` to `b84d52f`.
+- Phase 3, `5ea0db4`: 12 findings. 11 fixed in commits of their own. Not taken: number 12, an element that a run creates, attaches and then reads. It was followed before, and controls rely on it.
 

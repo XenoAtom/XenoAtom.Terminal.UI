@@ -14,17 +14,19 @@ namespace XenoAtom.Terminal.UI.Threading;
 /// that uses it. A <see cref="Visual"/> is owned by the app it is attached to, a <see cref="TerminalApp"/> by the thread it runs on,
 /// and other objects (for example <see cref="State{T}"/>, or a <see cref="Visual"/> that is not attached) by the running app that
 /// first reads them while tracking dependencies.
+/// A visual that leaves an app is free again, unless something else in the app has read it: it then belongs to that app until the app stops.
 /// An object without a running owner can be accessed from any thread, so a tree can be built on one thread and run on another.
 /// </remarks>
-public abstract class DispatcherObject : ICreationStamped
+public abstract class DispatcherObject : ITrackedElement
 {
-    private readonly CreationStamp _created = CreationStamp.Next();
+    private readonly CreationScope _createdIn = CreationScope.Current;
 
     // Owner marker for visual elements that are not visuals (ProgressTask, BarChartItem, BreakdownSegment): they follow the app
     // of their owner visual, resolved through IVisualElement.App on the slow path. Its thread id never matches a managed thread.
     private static readonly Dispatcher.Ownership VisualElementOwner = new(Dispatcher.CreateUnbound());
     private static readonly Dispatcher InactiveAppDispatcher = Dispatcher.CreateUnbound();
 
+    private readonly bool _followsOwnerVisual;
     private Dispatcher.Ownership? _dispatcher;
 
     /// <summary>
@@ -41,10 +43,8 @@ public abstract class DispatcherObject : ICreationStamped
     /// <param name="followsOwnerVisual">Must be <see langword="true"/>; the object resolves its dispatcher through <see cref="IVisualElement.App"/>.</param>
     private protected DispatcherObject(bool followsOwnerVisual)
     {
-        if (followsOwnerVisual)
-        {
-            _dispatcher = VisualElementOwner;
-        }
+        _followsOwnerVisual = followsOwnerVisual;
+        _dispatcher = Unowned;
     }
 
     /// <summary>
@@ -84,13 +84,21 @@ public abstract class DispatcherObject : ICreationStamped
 
             if (!ReferenceEquals(ownership, VisualElementOwner) && !ownership.IsRunning)
             {
-                Interlocked.CompareExchange(ref _dispatcher, null, ownership);
-                return null;
+                Interlocked.CompareExchange(ref _dispatcher, Unowned, ownership);
+                return Unowned?.Dispatcher;
             }
 
             return ownership.Dispatcher;
         }
     }
+
+    /// <summary>
+    /// Gets a value indicating whether a run may depend on this object when it is not attached: one of a visual that is not part of
+    /// the same tree.
+    /// </summary>
+    internal bool HasOutsideReaders { get; private protected set; }
+
+    private Dispatcher.Ownership? Unowned => _followsOwnerVisual ? VisualElementOwner : null;
 
     /// <summary>
     /// Checks whether the current thread has access to this object.
@@ -114,7 +122,7 @@ public abstract class DispatcherObject : ICreationStamped
         }
     }
 
-    CreationStamp ICreationStamped.Created => _created;
+    CreationScope ITrackedElement.CreatedIn => _createdIn;
 
     internal void SetDispatcher(Dispatcher? dispatcher) => _dispatcher = dispatcher?.CurrentOwnership;
 
@@ -123,9 +131,25 @@ public abstract class DispatcherObject : ICreationStamped
     internal void TryAcquireDispatcher(Dispatcher dispatcher)
     {
         var ownership = dispatcher.CurrentOwnership ?? throw new InvalidOperationException(Dispatcher.NotRunningMessage);
-        Interlocked.CompareExchange(ref _dispatcher, ownership, null);
+        Interlocked.CompareExchange(ref _dispatcher, ownership, Unowned);
         // Another running app may have won the first-read race after RegisterRead checked access.
         VerifyAccess();
+    }
+
+    /// <summary>
+    /// Records that a run of the calling thread depends on this object, attached or not. The object belongs to the app of that run
+    /// from then on, so that no other thread changes it unnoticed.
+    /// </summary>
+    internal void AddOutsideReader()
+    {
+        HasOutsideReaders = true;
+        var dispatcher = Dispatcher.Current;
+        if (dispatcher.IsRunning && !ReferenceEquals(_dispatcher, dispatcher.CurrentOwnership))
+        {
+            // Forgets an app that has stopped, so that this one can take its place.
+            _ = OwnerDispatcher;
+            TryAcquireDispatcher(dispatcher);
+        }
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -143,8 +167,8 @@ public abstract class DispatcherObject : ICreationStamped
         }
 
         // The owning app is no longer running: drop the stale owner so that the next app using this object can acquire it.
-        Interlocked.CompareExchange(ref _dispatcher, null, dispatcher);
-        return true;
+        Interlocked.CompareExchange(ref _dispatcher, Unowned, dispatcher);
+        return !_followsOwnerVisual || CheckAccessFromOtherThread(VisualElementOwner);
     }
 
     private Dispatcher? GetVisualElementDispatcher() => (this as IVisualElement)?.App?.OwnerDispatcher;

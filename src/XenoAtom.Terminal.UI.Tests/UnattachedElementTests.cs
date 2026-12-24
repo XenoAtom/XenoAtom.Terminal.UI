@@ -2,6 +2,7 @@
 // Licensed under the BSD-Clause 2 license.
 // See license.txt file in the project root for full license information.
 
+using System.Reflection;
 using XenoAtom.Terminal.UI.Collections;
 using XenoAtom.Terminal.UI.Controls;
 using XenoAtom.Terminal.UI.Geometry;
@@ -169,9 +170,10 @@ public sealed class UnattachedElementTests
     }
 
     [TestMethod]
-    public void Factory_DoesNotDependOnAnExistingControlThatItPlacesInWhatItCreates()
+    [DynamicData(nameof(Placements))]
+    public void Factory_DoesNotDependOnAnExistingControlThatItPlacesInWhatItCreates(string name, Func<Switch, Visual> place)
     {
-        // Built again, it would add the control to a second parent.
+        // Built again, it would add the control to a second parent, or at least lose the state of what it has created.
         var builds = 0;
         var existing = new Switch();
         using var app = new LayoutTestApp(new VStack(new ComputedVisual(() =>
@@ -182,14 +184,214 @@ public sealed class UnattachedElementTests
                 existing.IsOn = true;
             }
 
-            return new VStack(existing, new TextBlock("label"));
+            return place(existing);
         })));
+        Assert.AreEqual(1, builds, name);
 
         existing.IsOn = false;
         app.Settle();
 
+        Assert.AreEqual(1, builds, name);
+    }
+
+    public static IEnumerable<object[]> Placements
+    {
+        get
+        {
+            yield return Placement("in a stack", existing => new VStack(existing, new TextBlock("label")));
+            yield return Placement("in a viewer, which attaches it later", existing => new ScrollViewer(existing));
+            yield return Placement("on a page that is not selected", existing => new TabControl(new TabPage("one", "first"), new TabPage("two", existing)));
+            yield return Placement("in a nested factory", existing => new VStack(new ComputedVisual(() => existing)));
+
+            static object[] Placement(string name, Func<Switch, Visual> place) => [name, place];
+        }
+    }
+
+    [TestMethod]
+    public void Factory_DoesNotDependOnAnExistingControlInsideAnotherOneThatItPlaces()
+    {
+        var builds = 0;
+        var existing = new Switch();
+        var panel = new VStack(existing);
+        using var app = new LayoutTestApp(new ComputedVisual(() =>
+        {
+            builds++;
+            _ = existing.IsOn;
+            return new ScrollViewer(panel);
+        }));
+
+        existing.IsOn = true;
+        app.Settle();
+
         Assert.AreEqual(1, builds);
-        Assert.IsNotNull(existing.App);
+    }
+
+    [TestMethod]
+    [DynamicData(nameof(ElementPlacements))]
+    public void Factory_DoesNotDependOnAnExistingElementThatItPlacesInWhatItCreates(string name, Func<object?> read, Func<Visual> place, Action change)
+    {
+        var builds = 0;
+        using var app = new LayoutTestApp(new ComputedVisual(() =>
+        {
+            builds++;
+            _ = read();
+            return place();
+        }));
+
+        change();
+        app.Settle();
+
+        Assert.AreEqual(1, builds, name);
+    }
+
+    public static IEnumerable<object[]> ElementPlacements
+    {
+        get
+        {
+            var bar = new BarChartItem("bar", 1);
+            yield return Placement("bar", () => bar.Value, () => new BarChart { Items = { bar } }, () => bar.Value = 5);
+            var task = new ProgressTask("work");
+            yield return Placement("progress task", () => task.Value, () => new ProgressTaskGroup { Tasks = { task } }, () => task.Value = 5);
+            var node = new TreeNode("node");
+            yield return Placement("node", () => node.IsExpanded, () => new TreeView { Roots = { node } }, () => node.IsExpanded = !node.IsExpanded);
+            var menuItem = new MenuItem("item");
+            yield return Placement("menu item", () => menuItem.IsEnabled, () => new MenuBar { Items = { new MenuItem("menu") { Items = { menuItem } } } }, () => menuItem.IsEnabled = false);
+
+            static object[] Placement(string name, Func<object?> read, Func<Visual> place, Action change) => [name, read, place, change];
+        }
+    }
+
+    [TestMethod]
+    public void Update_FollowsAnElementThatItAddsToAnExistingControl()
+    {
+        var chart = new BarChart();
+        var bar = new BarChartItem("bar", 1);
+        var label = new TextBlock();
+        var added = false;
+        label.Update(text =>
+        {
+            text.Text = $"value={bar.Value}";
+            if (!added)
+            {
+                added = true;
+                chart.Items.Add(bar);
+                bar.Value = 7;
+            }
+        });
+        using var app = new LayoutTestApp(new VStack(label, chart));
+        Assert.AreEqual("value=7", label.Text);
+
+        bar.Value = 9;
+        app.Settle();
+
+        Assert.AreEqual("value=9", label.Text);
+    }
+
+    [TestMethod]
+    public void AnElementPlacedByANestedRun_IsStillFollowedByTheOuterOne()
+    {
+        // The nested run has created the stack around the text. The container has not, and can run again.
+        var text = new TextBlock("ab");
+        var container = new ReadingContainer(new AttachingVisual(() => new VStack(text), () => { }), () => text.Text!.Length);
+        using var app = new LayoutTestApp(new VStack(container) { HorizontalAlignment = Align.Start });
+
+        text.Text = "changed";
+        app.Settle();
+
+        Assert.AreEqual(7, container.DesiredSize.Width);
+    }
+
+    [TestMethod]
+    public void AnElementCreatedAndAttachedByTheRun_IsFollowed()
+    {
+        // As a control does that creates a child once and mirrors one of its values.
+        TextBlock? created = null;
+        var label = new TextBlock();
+        var host = new VStack();
+        host.Update(_ =>
+        {
+            if (created is null)
+            {
+                created = new TextBlock("before");
+                host.Children.Add(created);
+            }
+
+            label.Text = created.Text;
+        });
+        using var app = new LayoutTestApp(new VStack(label, host));
+
+        created!.Text = "after";
+        app.Settle();
+
+        Assert.AreEqual("after", label.Text);
+    }
+
+    [TestMethod]
+    public void AnElementReadAgainOnceItIsAttached_IsFollowed()
+    {
+        var text = new TextBlock("before");
+        var label = new TextBlock();
+        var host = new VStack();
+        host.Update(_ =>
+        {
+            label.Text = text.Text;
+            if (host.Children.Count == 0)
+            {
+                host.Children.Add(new VStack(text));
+                label.Text = text.Text;
+            }
+        });
+        using var app = new LayoutTestApp(new VStack(label, host));
+
+        text.Text = "after";
+        app.Settle();
+
+        Assert.AreEqual("after", label.Text);
+    }
+
+    [TestMethod]
+    public void AnElementBeingBuilt_RaisesNoNotification()
+    {
+        // A write of an element that no run has read must stay cheap, whatever has been read of others.
+        var read = new TextBlock("read");
+        using (BindingManager.Current.StartTracking())
+        {
+            _ = read.Text;
+        }
+
+        var notified = new List<object?>();
+        void OnValueChanged(Binding binding) => notified.Add(binding.Owner);
+        BindingManager.Current.ValueChanged += OnValueChanged;
+        try
+        {
+            _ = new TextBlock("built") { Text = "changed" };
+            read.Text = "changed";
+        }
+        finally
+        {
+            BindingManager.Current.ValueChanged -= OnValueChanged;
+        }
+
+        Assert.HasCount(1, notified);
+        Assert.AreSame(read, notified[0]);
+    }
+
+    [TestMethod]
+    public void Factory_ThatAlwaysChangesAnExistingControl_LeavesTheAppIdle()
+    {
+        var builds = 0;
+        var existing = new Switch();
+        using var app = new LayoutTestApp(new ComputedVisual(() =>
+        {
+            builds++;
+            existing.IsOn = !existing.IsOn;
+            return new TextBlock(existing.IsOn ? "on" : "off");
+        }));
+
+        var settled = builds;
+        app.Driver.Tick(5);
+
+        Assert.AreEqual(settled, builds);
     }
 
     [TestMethod]
@@ -241,13 +443,36 @@ public sealed class UnattachedElementTests
 
         var copy = page with { };
 
-        // Record equality compares every field, so that a field forgotten by the copy fails here.
         Assert.AreEqual(page, copy);
         Assert.AreNotSame(page, copy);
         Assert.AreEqual(2, (page with { Data = 2 }).Data);
         copy.RaiseRequestClosing(new TabControl(), 0, TabCloseReason.Programmatic);
         copy.RaiseClosed(new TabControl(), 0, TabCloseReason.Programmatic);
         Assert.AreEqual(2, closed);
+    }
+
+    [TestMethod]
+    public void CopiedTabPage_KeepsTheBindingsOfTheOriginal()
+    {
+        var enabled = new State<bool>(true);
+        var page = new TabPage("header", "content");
+        page.BindHeader(new State<Visual>("bound header"));
+        page.BindContent(new State<Visual>("bound content"));
+        page.BindIsEnabled(enabled);
+        page.BindShowCloseButton(new State<bool>(true));
+        page.BindData(new State<object?>("data"));
+
+        var copy = page with { };
+
+        // The copy constructor is written by hand: a field that it forgets fails here.
+        foreach (var field in typeof(TabPage).GetFields(BindingFlags.Instance | BindingFlags.NonPublic))
+        {
+            Assert.AreEqual(field.GetValue(page), field.GetValue(copy), field.Name);
+        }
+
+        Assert.AreEqual(page, copy);
+        copy.IsEnabled = false;
+        Assert.IsFalse(enabled.Value);
     }
 
     [TestMethod]
@@ -269,7 +494,7 @@ public sealed class UnattachedElementTests
     public void AnElementAttachedAndChangedByANestedRun_RepeatsTheRunThatHasReadIt()
     {
         var text = new TextBlock("ab");
-        var container = new ReadingContainer(new AttachingVisual(text, () => text.Text = "changed"), () => text.Text!.Length);
+        var container = new ReadingContainer(new AttachingVisual(() => text, () => text.Text = "changed"), () => text.Text!.Length);
         using var app = new LayoutTestApp(new VStack(container) { HorizontalAlignment = Align.Start });
 
         Assert.AreEqual(7, container.DesiredSize.Width);
@@ -304,26 +529,6 @@ public sealed class UnattachedElementTests
 
         Assert.AreEqual("after", boundToState.Text);
         Assert.AreEqual("after", boundToElement.Text);
-    }
-
-    [TestMethod]
-    public void UnattachedControl_ReadByAnApp_BelongsToItsThread()
-    {
-        var control = new TextBlock("before");
-        var unread = new TextBlock("before");
-        using (var app = new LayoutTestApp(new TextBlock(() => control.Text!)))
-        {
-            TestThreads.Run(() =>
-            {
-                unread.Text = "after";
-                Assert.Throws<InvalidOperationException>(() => control.Text = "after");
-            });
-
-            Assert.AreEqual("before", control.Text);
-        }
-
-        TestThreads.Run(() => control.Text = "after");
-        Assert.AreEqual("after", control.Text);
     }
 
     /// <summary>An element that shares no base class with the library.</summary>
@@ -373,21 +578,24 @@ public sealed class UnattachedElementTests
     }
 
     /// <summary>Attaches a child while it is measured, then sets it up.</summary>
-    private sealed class AttachingVisual(Visual child, Action setUp) : Visual
+    private sealed class AttachingVisual(Func<Visual> create, Action setUp) : Visual
     {
-        protected override int ChildrenCount => child.Parent is null ? 0 : 1;
+        private Visual? _child;
 
-        protected override Visual GetChild(int index) => child;
+        protected override int ChildrenCount => _child is null ? 0 : 1;
+
+        protected override Visual GetChild(int index) => _child!;
 
         protected override SizeHints MeasureCore(in LayoutConstraints constraints)
         {
-            if (child.Parent is null)
+            if (_child is null)
             {
-                AttachChild(child);
+                _child = create();
+                AttachChild(_child);
             }
 
             setUp();
-            return child.Measure(constraints);
+            return _child.Measure(constraints);
         }
     }
 

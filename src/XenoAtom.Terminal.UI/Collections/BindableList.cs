@@ -106,9 +106,9 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
                 return;
             }
 
-            TrackMutation();
+            BeginChange();
             // The new item first: when it is refused (a visual that already has a parent), the old one stays in place.
-            _onAdding?.Invoke(value);
+            AttachItem(value);
             _onRemoving?.Invoke(old);
 
             _items[index] = value;
@@ -124,8 +124,8 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
             ArgumentNullException.ThrowIfNull(item);
         }
 
-        TrackMutation();
-        _onAdding?.Invoke(item);
+        BeginChange();
+        AttachItem(item);
         _items.Add(item);
         BindingManager.Current.NotifyListChanged(_owner, _accessor);
     }
@@ -138,7 +138,7 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
     {
         ArgumentNullException.ThrowIfNull(items);
 
-        TrackMutation();
+        BeginChange();
         foreach(var item in items)
         {
             if (typeof(T).IsClass)
@@ -146,7 +146,7 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
                 ArgumentNullException.ThrowIfNull(item);
             }
 
-            _onAdding?.Invoke(item);
+            AttachItem(item);
             _items.Add(item);
         }
 
@@ -165,7 +165,7 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
             return;
         }
 
-        TrackMutation();
+        BeginChange();
         for (var i = 0; i < items.Length; i++)
         {
             var item = items[i];
@@ -174,7 +174,7 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
                 ArgumentNullException.ThrowIfNull(item);
             }
 
-            _onAdding?.Invoke(item);
+            AttachItem(item);
             _items.Add(item);
         }
 
@@ -189,7 +189,7 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
             return;
         }
 
-        TrackMutation();
+        BeginChange();
         if (_onRemoving is not null)
         {
             for (var i = 0; i < _items.Count; i++)
@@ -242,8 +242,8 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
             ArgumentNullException.ThrowIfNull(item);
         }
 
-        TrackMutation();
-        _onAdding?.Invoke(item);
+        BeginChange();
+        AttachItem(item);
         _items.Insert(index, item);
         BindingManager.Current.NotifyListChanged(_owner, _accessor);
     }
@@ -265,7 +265,7 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
     public void RemoveAt(int index)
     {
         var item = _items[index];
-        TrackMutation();
+        BeginChange();
         _onRemoving?.Invoke(item);
         _items.RemoveAt(index);
         BindingManager.Current.NotifyListChanged(_owner, _accessor);
@@ -291,7 +291,7 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
             throw new ArgumentException("The specified index and count do not denote a valid range.", nameof(count));
         }
 
-        TrackMutation();
+        BeginChange();
         if (_onRemoving is not null)
         {
             for (var i = 0; i < count; i++)
@@ -316,7 +316,7 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
             return;
         }
 
-        TrackMutation();
+        BeginChange();
         var item = _items[oldIndex];
         _items.RemoveAt(oldIndex);
         _items.Insert(newIndex, item);
@@ -349,12 +349,25 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
         _touchedDuringInitialization = false;
     }
 
-    private void TrackMutation()
+    // Before anything changes: a list that belongs to another thread stays as it was.
+    private void BeginChange()
     {
+        BindingManager.VerifyWriteAccess(_owner, _accessor);
         unchecked
         {
             _version++;
         }
+    }
+
+    private void AttachItem(T item)
+    {
+        if (item is IVisualElement)
+        {
+            (item as Threading.DispatcherObject)?.VerifyAccess();
+            BindingManager.Current.RegisterPlacement(_owner, item);
+        }
+
+        _onAdding?.Invoke(item);
     }
 
     /// <summary>

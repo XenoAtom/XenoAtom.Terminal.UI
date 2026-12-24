@@ -64,10 +64,6 @@ public sealed class BindingManager
 
     private long _clock;
 
-    // The names of the properties that a tracked run has read from an element that was not attached (see MayHaveBeenRead). Names are
-    // compared by reference, as each accessor has one.
-    private readonly HashSet<string> _namesReadUnattached = new(ReferenceEqualityComparer.Instance);
-
     private int _suppressReadTrackingCount;
     private int _suppressWriteTrackingCount;
 
@@ -141,49 +137,54 @@ public sealed class BindingManager
 
         VerifyWriteAccess(owner, accessor);
 
-        if (owner is IVisualElement { App: null } || Volatile.Read(ref _suppressWriteTrackingCount) != 0)
+        var binding = new Binding(owner, accessor);
+        var tracking = _tracking;
+        var isTracked = owner is not IVisualElement { App: null } && Volatile.Read(ref _suppressWriteTrackingCount) == 0;
+
+        // The source of a bound value has changed already, and its write was refused if this one had to be.
+        _ = _boundSubscriptions.TryGetValue(owner, out var boundValues);
+        var isSynchronized = ReferenceEquals(owner, _synchronizedOwner) && ReferenceEquals(accessor, _synchronizedAccessor);
+        if (!isSynchronized)
         {
-            backingField = value;
-            NotifyUntrackedWrite(new Binding(owner, accessor));
-            return true;
+            VerifyWrite(isTracked ? tracking : null, binding, boundValues);
         }
 
-        if (_tracking is { } tracking)
+        if (tracking is not null && value is Visual)
         {
-            RegisterWrite(tracking, new Binding(owner, accessor));
+            tracking.RegisterPlacement(owner, value);
         }
 
         backingField = value;
-        RaiseValueChanged(new Binding(owner, accessor));
+        if (isTracked)
+        {
+            tracking?.RegisterWrite(binding);
+            RaiseValueChanged(binding, boundValues);
+        }
+        else
+        {
+            NotifyUntrackedWrite(binding, boundValues);
+        }
+
         return true;
     }
 
     /// <summary>
-    /// Registers a write of the running scope before the value changes: a write that the scope may not make leaves the property,
-    /// and all that is bound to it, as they were.
+    /// Checks a write before the value changes: one that is refused leaves the property, and all that is bound to it, as they were.
     /// </summary>
-    private void RegisterWrite(TrackingContext tracking, Binding binding)
+    /// <exception cref="InvalidOperationException">
+    /// The running scope may not write the value or one that is bound to it, or a bound one belongs to another thread.
+    /// </exception>
+    private static void VerifyWrite(TrackingContext? tracking, Binding binding, SourceOwnerSubscriptions? boundValues)
     {
-        // The source of a bound value has changed already, and its write was refused if this one had to be.
-        var isSynchronized = ReferenceEquals(binding.Owner, _synchronizedOwner) && ReferenceEquals(binding.Accessor, _synchronizedAccessor);
-        if (!isSynchronized)
+        tracking?.VerifyWrite(binding);
+        if (boundValues is not null)
         {
-            tracking.VerifyWrite(binding);
-            VerifyWriteOfBoundValues(tracking, binding, depth: 0);
+            VerifyWriteOfBoundValues(tracking, binding, boundValues, depth: 0);
         }
-
-        tracking.RegisterWrite(binding);
     }
 
-    private static void VerifyWriteOfBoundValues(TrackingContext tracking, Binding source, int depth)
+    private static void VerifyWriteOfBoundValues(TrackingContext? tracking, Binding source, SourceOwnerSubscriptions subscriptions, int depth)
     {
-        // Values can be bound in a circle.
-        const int MaxDepth = 16;
-        if (depth == MaxDepth || !_boundSubscriptions.TryGetValue(source.Owner, out var subscriptions))
-        {
-            return;
-        }
-
         for (var i = 0; subscriptions.TryGetTarget(source.Accessor, i, out var target); i++)
         {
             if (target.Owner is not { } targetOwner)
@@ -193,10 +194,26 @@ public sealed class BindingManager
 
             VerifyWriteAccess(targetOwner, target.Accessor);
             var binding = new Binding(targetOwner, target.Accessor);
-            tracking.VerifyWrite(binding);
-            VerifyWriteOfBoundValues(tracking, binding, depth + 1);
+            tracking?.VerifyWrite(binding);
+
+            // Values can be bound in a circle.
+            const int MaxDepth = 16;
+            if (depth < MaxDepth && _boundSubscriptions.TryGetValue(targetOwner, out var nested))
+            {
+                VerifyWriteOfBoundValues(tracking, binding, nested, depth + 1);
+            }
         }
     }
+
+    /// <summary>
+    /// Records that the running scope stores an element in a property or a list of another one.
+    /// </summary>
+    internal void RegisterPlacement(object owner, object element) => _tracking?.RegisterPlacement(owner, element);
+
+    /// <summary>
+    /// Gets the scope of an element that is being created.
+    /// </summary>
+    internal CreationScope GetCreationScope() => _tracking?.GetCreationScope() ?? default;
 
     /// <summary>
     /// Starts a dependency tracking scope for binding reads.
@@ -211,7 +228,6 @@ public sealed class BindingManager
         var previous = _tracking;
         var current = NewTrackingContext();
         current.Name = name;
-        current.StartedAt = CreationStamp.Last;
         current.Next = previous;
         _tracking = current;
         return new TrackingSession(current);
@@ -443,17 +459,12 @@ public sealed class BindingManager
             return;
         }
 
-        _namesReadUnattached.Add(accessor.Name);
-        if (owner is Threading.DispatcherObject { OwnerDispatcher: null } dispatcherObject)
-        {
-            AcquireDispatcherOwnership(dispatcherObject);
-        }
+        (owner as Threading.DispatcherObject)?.AddOutsideReader();
     }
 
     /// <summary>
-    /// Tags a free-standing <see cref="Threading.DispatcherObject"/> (e.g. <see cref="State{T}"/> or a visual that is not attached)
-    /// with the dispatcher of the app that tracks a read of it, so that later accesses from other threads are rejected while that
-    /// app runs.
+    /// Tags a free-standing <see cref="Threading.DispatcherObject"/> (e.g. <see cref="State{T}"/>) with the dispatcher of the app that
+    /// tracks a read of it, so that later accesses from other threads are rejected while that app runs.
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static void AcquireDispatcherOwnership(Threading.DispatcherObject dispatcherObject)
@@ -489,14 +500,15 @@ public sealed class BindingManager
         VerifyWriteAccess(owner, accessor);
 
         var binding = new Binding(owner, accessor);
+        _ = _boundSubscriptions.TryGetValue(owner, out var boundValues);
         if (Volatile.Read(ref _suppressWriteTrackingCount) != 0)
         {
-            PropagateBoundValues(binding);
+            boundValues?.Propagate(binding);
             return;
         }
 
         _tracking?.MarkMissedWrite(binding, isList);
-        RaiseValueChanged(binding);
+        RaiseValueChanged(binding, boundValues);
     }
 
     /// <summary>
@@ -504,26 +516,25 @@ public sealed class BindingManager
     /// has read. What is bound to the value follows it all the same.
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private void NotifyUntrackedWrite(Binding binding)
+    private void NotifyUntrackedWrite(Binding binding, SourceOwnerSubscriptions? boundValues)
     {
-        if (Volatile.Read(ref _suppressWriteTrackingCount) != 0 || !MayHaveBeenRead(binding))
+        if (Volatile.Read(ref _suppressWriteTrackingCount) != 0 || !MayHaveBeenRead(binding.Owner))
         {
-            PropagateBoundValues(binding);
+            boundValues?.Propagate(binding);
             return;
         }
 
         _tracking?.MarkMissedWrite(binding);
-        RaiseValueChanged(binding);
+        RaiseValueChanged(binding, boundValues);
     }
 
     /// <summary>
-    /// Gets a value indicating whether a run may have read a value of an element that is not attached.
+    /// Gets a value indicating whether a run may have read an element that is not attached.
     /// </summary>
     /// <remarks>
     /// This is a quick filter: almost every write of such an element concerns no run, because the element is being built.
     /// </remarks>
-    internal bool MayHaveBeenRead(Binding binding)
-        => binding.Owner is not Visual { HasBeenAttached: false } || _namesReadUnattached.Contains(binding.Accessor.Name);
+    internal static bool MayHaveBeenRead(object element) => element is not Visual { HasBeenAttached: false, HasOutsideReaders: false };
 
     /// <summary>
     /// Gets a value indicating whether an active tracking scope has read a value.
@@ -580,14 +591,14 @@ public sealed class BindingManager
         subscriptions.Remove(sourceBinding.Accessor, targetOwner, targetAccessor);
     }
 
-    private void RaiseValueChanged(Binding binding)
+    private void RaiseValueChanged(Binding binding, SourceOwnerSubscriptions? boundValues)
     {
         _clock++;
-        PropagateBoundValues(binding);
+        boundValues?.Propagate(binding);
         ValueChanged?.Invoke(binding);
     }
 
-    private static void VerifyWriteAccess(object owner, BindingAccessor accessor)
+    internal static void VerifyWriteAccess(object owner, BindingAccessor accessor)
     {
         ArgumentNullException.ThrowIfNull(owner);
         ArgumentNullException.ThrowIfNull(accessor);
@@ -600,16 +611,6 @@ public sealed class BindingManager
                 $"Invalid thread access for bindable update `{owner.GetType().Name}.{accessor.Name}`. " +
                 "Use TerminalApp.Dispatcher.InvokeAsync(...) to update bound state on the UI thread.");
         }
-    }
-
-    private void PropagateBoundValues(Binding binding)
-    {
-        if (!_boundSubscriptions.TryGetValue(binding.Owner, out var subscriptions))
-        {
-            return;
-        }
-
-        subscriptions.Propagate(binding);
     }
 
     private static void ReleaseSuppression(ref int counter)
@@ -673,13 +674,9 @@ public sealed class BindingManager
         public IReadOnlySet<Binding> Reads => _context is null ? ReadOnlySet<Binding>.Empty : _context.Reads;
 
         /// <summary>
-        /// Gets the dependencies of a run that is about to end, without the elements that it made part of what it has created.
+        /// Gets what a run that is about to end has created, or <see langword="null"/> when that changes none of its dependencies.
         /// </summary>
-        internal IReadOnlySet<Binding> GetDependencies()
-        {
-            _context!.ForgetReadsOfProducts();
-            return _context.Reads;
-        }
+        internal RunProducts? GetProducts() => _context!.GetProducts();
 
         /// <summary>
         /// Gets the set of bindings that are written by this operation.
@@ -703,6 +700,12 @@ public sealed class BindingManager
         // The reads of elements that were not attached, also part of _reads.
         private HashSet<Binding>? _unattachedReads;
 
+        // The existing elements that this scope has stored in what it has created.
+        private HashSet<object>? _placedElements;
+
+        // Set when this scope creates its first element.
+        private CreationScope _creationScope;
+
         // The writes that made a read of this scope out of date.
         private Dictionary<Binding, MissedWrite>? _missedWrites;
 
@@ -722,9 +725,6 @@ public sealed class BindingManager
 
         public TerminalApp.DependencyKind Phase { get; set; }
 
-        /// <summary>Gets or sets the stamp of the last element created before this scope.</summary>
-        public CreationStamp StartedAt { get; set; }
-
         public IReadOnlySet<Binding> Reads => _reads;
 
         public IReadOnlySet<Binding> Writes => _writes;
@@ -739,6 +739,8 @@ public sealed class BindingManager
             _reads.Clear();
             _writes.Clear();
             _unattachedReads?.Clear();
+            _placedElements?.Clear();
+            _creationScope = default;
             _missedWrites?.Clear();
         }
 
@@ -792,7 +794,7 @@ public sealed class BindingManager
         /// <returns><see langword="true"/> when this scope depends on the element.</returns>
         public bool RegisterReadOfUnattached(object owner, BindingAccessor accessor)
         {
-            if (owner is ICreationStamped element && element.Created.IsAfter(StartedAt))
+            if (_creationScope.HasCreated(owner))
             {
                 return false;
             }
@@ -806,45 +808,35 @@ public sealed class BindingManager
             return true;
         }
 
-        /// <summary>
-        /// Forgets the reads of the existing elements that this scope has placed in what it has created. To run again would place
-        /// them a second time.
-        /// </summary>
-        public void ForgetReadsOfProducts()
+        public CreationScope GetCreationScope()
         {
-            if (_unattachedReads is not { Count: > 0 })
+            if (_creationScope.IsNone)
             {
-                return;
+                _creationScope = CreationScope.Create();
             }
 
-            foreach (var binding in _unattachedReads)
+            return _creationScope;
+        }
+
+        public void RegisterPlacement(object owner, object element)
+        {
+            if (_creationScope.HasCreated(owner) && !_creationScope.HasCreated(element))
             {
-                if (IsPartOfProduct(binding.Owner))
-                {
-                    _reads.Remove(binding);
-                    _missedWrites?.Remove(binding);
-                }
+                (_placedElements ??= new(ReferenceEqualityComparer.Instance)).Add(element);
             }
         }
 
-        private bool IsPartOfProduct(object owner)
+        public RunProducts? GetProducts()
         {
-            var visual = owner as Visual ?? (owner as Scrolling.ScrollModel)?.Owner;
-            if (visual is null)
+            if (_creationScope.IsNone || _unattachedReads is not { Count: > 0 })
             {
-                // Only its app tells where another element is.
-                return owner is IVisualElement { App: not null };
+                return null;
             }
 
-            for (var parent = visual.Parent; parent is not null; parent = parent.Parent)
-            {
-                if (((ICreationStamped)parent).Created.IsAfter(StartedAt))
-                {
-                    return true;
-                }
-            }
-
-            return false;
+            return new RunProducts(
+                _creationScope,
+                new HashSet<Binding>(_unattachedReads, BindingReferenceComparer.Instance),
+                _placedElements is { Count: > 0 } ? new HashSet<object>(_placedElements, ReferenceEqualityComparer.Instance) : null);
         }
 
         private bool WasUnattachedWhenRead(Binding binding)
@@ -858,9 +850,10 @@ public sealed class BindingManager
         {
             var binding = new Binding(owner, accessor);
             // If we are writing the same binding, we don't track the read to avoid cycles
-            if (!_writes.Contains(binding))
+            if (!_writes.Contains(binding) && !_reads.Add(binding) && _unattachedReads is { Count: > 0 })
             {
-                _reads.Add(binding);
+                // Read before and after it was attached: this scope depends on it as on any attached element.
+                _unattachedReads.Remove(binding);
             }
         }
 

@@ -13,7 +13,7 @@ namespace XenoAtom.Terminal.UI.Scrolling;
 /// This type is used by <see cref="XenoAtom.Terminal.UI.Controls.ScrollViewer"/> and by scrollable controls
 /// (e.g. <c>TextArea</c>) that expose their own scroll model via <see cref="IScrollable"/>.
 /// </remarks>
-public sealed partial class ScrollModel : IVisualElement, ICreationStamped
+public sealed partial class ScrollModel : IVisualElement, ITrackedElement
 {
     private bool _changedQueuedAfterTracking;
 
@@ -34,7 +34,9 @@ public sealed partial class ScrollModel : IVisualElement, ICreationStamped
     
     TerminalApp? IVisualElement.App => Owner.App;
 
-    CreationStamp ICreationStamped.Created => ((ICreationStamped)Owner).Created;
+    CreationScope ITrackedElement.CreatedIn => ((ITrackedElement)Owner).CreatedIn;
+
+    ITrackedElement? ITrackedElement.Container => Owner;
 
     /// <summary>
     /// Gets the horizontal scroll offset (in cells).

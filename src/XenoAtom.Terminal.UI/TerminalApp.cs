@@ -126,6 +126,8 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
 
     private readonly record struct PendingAction(Action Action, bool CaptureFlowOutput);
 
+    internal const int DependencyKindCount = (int)DependencyKind.GraphicsRender + 1;
+
     internal enum DependencyKind
     {
         DynamicUpdate = 0,
@@ -832,6 +834,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
             throw new InvalidOperationException("A visual that is already in the UI tree cannot be appended as flow output.");
         }
 
+        block.VerifyAccessOfTree();
         var width = Math.Max(1, _terminal.Size.Columns);
 
         ThemedHost? themedHost = null;
@@ -1188,6 +1191,8 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
 
     private void BeginRunCore(ManualResetEventSlim? started)
     {
+        Root.VerifyAccessOfTree();
+
         // The app runs on the calling thread: attach this thread's dispatcher and take ownership of it until EndRunCore.
         var dispatcher = Dispatcher.Current;
         dispatcher.BindToCurrentThread(this);
@@ -1947,7 +1952,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
     private bool IsRead(Binding binding)
     {
         var bindingManager = BindingManager.Current;
-        return bindingManager.MayHaveBeenRead(binding)
+        return BindingManager.MayHaveBeenRead(binding.Owner)
                && (_dynamicUpdateIndex.TryGetVisuals(binding, out _)
                    || _prepareChildrenIndex.TryGetVisuals(binding, out _)
                    || _measureIndex.TryGetVisuals(binding, out _)
@@ -1968,7 +1973,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
         {
             foreach (var visual in visuals)
             {
-                if (visual.HasMissedWrite(DependencyKind.DynamicUpdate, stamp))
+                if (visual.HasMissedWrite(DependencyKind.DynamicUpdate, binding, stamp))
                 {
                     KeepMeasureBeforeChange(visual);
                     visual.MarkDynamicUpdateDirtyLocal();
@@ -1980,7 +1985,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
         {
             foreach (var visual in visuals)
             {
-                if (visual.HasMissedWrite(DependencyKind.PrepareChildren, stamp))
+                if (visual.HasMissedWrite(DependencyKind.PrepareChildren, binding, stamp))
                 {
                     KeepMeasureBeforeChange(visual);
                     visual.MarkPrepareChildrenDirtyLocal();
@@ -1992,7 +1997,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
         {
             foreach (var visual in visuals)
             {
-                if (visual.HasMissedWrite(DependencyKind.Measure, stamp))
+                if (visual.HasMissedWrite(DependencyKind.Measure, binding, stamp))
                 {
                     KeepMeasureBeforeChange(visual);
                     visual.MarkMeasureDirtyLocal();
@@ -2004,7 +2009,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
         {
             foreach (var visual in visuals)
             {
-                if (visual.HasMissedWrite(DependencyKind.Arrange, stamp))
+                if (visual.HasMissedWrite(DependencyKind.Arrange, binding, stamp))
                 {
                     visual.MarkArrangeDirtyLocal();
                 }
@@ -2096,6 +2101,44 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
             default:
                 throw new ArgumentOutOfRangeException(nameof(kind));
         }
+
+        foreach (var binding in reads)
+        {
+            if (binding.Owner is DispatcherObject and IVisualElement
+                && !ReferenceEquals(binding.Owner, visual)
+                && IsReadFromOutside((ITrackedElement)binding.Owner, visual, kind))
+            {
+                ((DispatcherObject)binding.Owner).AddOutsideReader();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Gets a value indicating whether a visual still depends on an element after the element has left the tree.
+    /// </summary>
+    private static bool IsReadFromOutside(ITrackedElement element, ITrackedElement reader, DependencyKind kind)
+    {
+        // An item, such as the one of a chart, is no visual. The control that holds it draws it.
+        if ((element as Visual ?? element.Container) is not { } visual)
+        {
+            return true;
+        }
+
+        // What is inside the visual leaves with it. The layout of what is around it runs again, but not its updates.
+        return !IsInside(reader, visual) && (kind is DependencyKind.DynamicUpdate or DependencyKind.PrepareChildren || !IsInside(visual, reader));
+
+        static bool IsInside(ITrackedElement element, ITrackedElement container)
+        {
+            for (var current = element; current is not null; current = current.Container)
+            {
+                if (ReferenceEquals(current, container))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
     }
 
     internal void UnregisterDependencies(Visual visual)
@@ -2133,7 +2176,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
             {
                 foreach (var visual in visuals)
                 {
-                    if (visual.HasMissedWrite(DependencyKind.DynamicUpdate, stamp))
+                    if (visual.HasMissedWrite(DependencyKind.DynamicUpdate, binding, stamp))
                     {
                         visual.MarkDynamicUpdateDirty();
                         impact = LayoutImpact.Measure;
@@ -2145,7 +2188,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
             {
                 foreach (var visual in visuals)
                 {
-                    if (visual.HasMissedWrite(DependencyKind.PrepareChildren, stamp))
+                    if (visual.HasMissedWrite(DependencyKind.PrepareChildren, binding, stamp))
                     {
                         visual.MarkPrepareChildrenDirty();
                         impact = LayoutImpact.Measure;
@@ -2157,7 +2200,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
             {
                 foreach (var visual in visuals)
                 {
-                    if (visual.HasMissedWrite(DependencyKind.Measure, stamp))
+                    if (visual.HasMissedWrite(DependencyKind.Measure, binding, stamp))
                     {
                         visual.MarkMeasureDirty();
                         impact = LayoutImpact.Measure;
@@ -2169,7 +2212,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
             {
                 foreach (var visual in visuals)
                 {
-                    if (visual.HasMissedWrite(DependencyKind.Arrange, stamp))
+                    if (visual.HasMissedWrite(DependencyKind.Arrange, binding, stamp))
                     {
                         visual.MarkArrangeDirty();
                         if (impact == LayoutImpact.None)
@@ -2184,7 +2227,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
             {
                 foreach (var visual in visuals)
                 {
-                    if (visual.HasMissedWrite(DependencyKind.Render, stamp))
+                    if (visual.HasMissedWrite(DependencyKind.Render, binding, stamp))
                     {
                         AddRenderDirtyRect(visual);
                     }
@@ -2651,7 +2694,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
             using var session = BindingManager.Current.StartTracking(visual, DependencyKind.GraphicsRender);
             _graphicsRenderContext.BeginVisual(visual.GraphicsRenderId, effectiveClip);
             graphics.RenderGraphics(_graphicsRenderContext);
-            visual.UpdateGraphicsRenderDependencies(session.GetDependencies());
+            visual.UpdateGraphicsRenderDependencies(session.Reads);
         }
 
         for (var i = 0; i < visual.ArrangedChildrenCount; i++)

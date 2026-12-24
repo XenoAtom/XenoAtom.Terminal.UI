@@ -28,7 +28,11 @@ public sealed partial class ProgressTaskGroup : Visual
         HorizontalAlignment = Align.Stretch;
         VerticalAlignment = Align.Start;
 
-        Tasks = new BindableList<ProgressTask>(this, $"{nameof(ProgressTaskGroup)}.{nameof(Tasks)}");
+        Tasks = new BindableList<ProgressTask>(
+            owner: this,
+            name: $"{nameof(ProgressTaskGroup)}.{nameof(Tasks)}",
+            onAdding: task => task.Attach(this),
+            onRemoving: task => task.Detach(this));
         Columns = new BindableList<ProgressTaskColumn>(this, $"{nameof(ProgressTaskGroup)}.{nameof(Columns)}");
 
         _content = new ComputedVisual(Build);

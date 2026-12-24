@@ -29,7 +29,7 @@ namespace XenoAtom.Terminal.UI;
 /// </list>
 /// Visuals are retained-mode objects: you build a tree of visuals and the framework updates layout/rendering as tracked bindings change.
 /// </remarks>
-public abstract partial class Visual : DispatcherObject, IVisualElement
+public abstract partial class Visual : DispatcherObject, IVisualElement, ITrackedElement
 {
     private static long s_nextGraphicsRenderId;
 
@@ -53,6 +53,9 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
     private long _renderStamp;
     private int _measureRepeatedInLayout;
     private int _arrangeRepeatedInLayout;
+
+    // What the last run of each phase has created. Most visuals have none.
+    private RunProducts?[]? _products;
 
     // What the parent has used of the results of Measure since it was last measured from the start.
     private int _measureUsedInPass;
@@ -430,14 +433,18 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
     /// </summary>
     /// <param name="child">The child to attach.</param>
     /// <exception cref="InvalidOperationException">
-    /// <paramref name="child"/> already has a parent, or is this instance or one of its ancestors.
+    /// <paramref name="child"/> already has a parent, is this instance or one of its ancestors, or belongs to an app on another thread.
     /// </exception>
     protected void AttachChild(Visual child)
     {
         VerifyAccess();
         ArgumentNullException.ThrowIfNull(child);
         VerifyCanAttachChild(child);
+        AttachVerifiedChild(child);
+    }
 
+    private void AttachVerifiedChild(Visual child)
+    {
         child.Parent = this;
 
         if (App is not null)
@@ -487,7 +494,7 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
     /// held <paramref name="child"/>.
     /// </returns>
     /// <exception cref="InvalidOperationException">
-    /// <paramref name="child"/> already has a parent, or is this instance or one of its ancestors.
+    /// <paramref name="child"/> already has a parent, is this instance or one of its ancestors, or belongs to an app on another thread.
     /// </exception>
     protected bool ReplaceChild<T>(ref T field, T child) where T : Visual?
     {
@@ -511,18 +518,27 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
         field = child;
         if (child is not null)
         {
-            AttachChild(child);
+            AttachVerifiedChild(child);
         }
 
         return true;
     }
 
     /// <summary>
-    /// Throws when a visual cannot become a child of this instance: it already has a parent, or it is this instance or
-    /// one of its ancestors.
+    /// Throws when a visual cannot become a child of this instance: it already has a parent, it is this instance or one of its
+    /// ancestors, or it belongs to an app on another thread, also when only a part of it does.
     /// </summary>
     internal void VerifyCanAttachChild(Visual child)
     {
+        if (App is null)
+        {
+            child.VerifyAccess();
+        }
+        else
+        {
+            child.VerifyAccessOfTree();
+        }
+
         if (child.Parent is not null)
         {
             throw new InvalidOperationException("The visual already has a parent.");
@@ -820,6 +836,29 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
         return _computedProperties is not null && _computedProperties.ContainsKey(accessor);
     }
 
+    ITrackedElement? ITrackedElement.Container => Parent;
+
+    /// <summary>
+    /// Verifies that the calling thread has access to this visual and its descendants.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">A running app on another thread depends on one of them.</exception>
+    internal void VerifyAccessOfTree()
+    {
+        using (BindingManager.Current.SuppressReadTracking())
+        {
+            Verify(this);
+        }
+
+        static void Verify(Visual visual)
+        {
+            visual.VerifyAccess();
+            for (var i = 0; i < visual.ChildrenCount; i++)
+            {
+                Verify(visual.GetChild(i));
+            }
+        }
+    }
+
     /// <summary>
     /// Gets a value indicating whether this visual is or was part of a running app.
     /// </summary>
@@ -831,7 +870,11 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
         {
             App = app;
             HasBeenAttached = true;
-            SetDispatcher(app.OwnerDispatcher);
+            if (OwnerDispatcher is null)
+            {
+                HasOutsideReaders = false;
+                SetDispatcher(app.OwnerDispatcher);
+            }
 
             // A visual may be detached and later re-attached (e.g. popups, dialogs, or moved subtrees).
             // Cached layout/render state must not survive across attachments, otherwise we can skip Arrange/Measure
@@ -933,7 +976,11 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
             app.UnregisterDependencies(this);
 
             App = null;
-            ClearDispatcher();
+            if (!HasOutsideReaders)
+            {
+                ClearDispatcher();
+            }
+
             OnDetachedFromApp(app);
         }
     }
@@ -986,13 +1033,14 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
                 metrics.RecordPrepareChildren(Math.Max(0, Stopwatch.GetTimestamp() - startTimestamp));
             }
 
-            if (UnionDependencies(ref _prepareChildrenDeps, session.GetDependencies()) && App is not null)
+            if (UnionDependencies(ref _prepareChildrenDeps, session.Reads) && App is not null)
             {
                 App.UpdateBindingReadsForVisual(this, TerminalApp.DependencyKind.PrepareChildren, _prepareChildrenDeps!);
             }
 
             _prepareChildrenDirty = false;
             _prepareChildrenStamp = BindingManager.Current.GetRunStamp();
+            KeepProducts(TerminalApp.DependencyKind.PrepareChildren, session.GetProducts());
         }
     }
 
@@ -1073,13 +1121,14 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
                 MarkArrangeDirtyLocal();
             }
 
-            if (UnionDependencies(ref _measureDeps, session.GetDependencies()) && App is not null)
+            if (UnionDependencies(ref _measureDeps, session.Reads) && App is not null)
             {
                 App.UpdateBindingReadsForVisual(this, TerminalApp.DependencyKind.Measure, _measureDeps!);
             }
 
             _measureDirty = false;
             _measureStamp = GetLayoutRunStamp(ref _measureRepeatedInLayout);
+            KeepProducts(TerminalApp.DependencyKind.Measure, session.GetProducts());
             _hasLastMeasure = true;
             _lastMeasureConstraints = constraints;
         }
@@ -1149,13 +1198,14 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
                 Bounds = arrangedRect;
                 ArrangeCore(arrangedRect);
             }
-            if (UnionDependencies(ref _arrangeDeps, session.GetDependencies()) && App is not null)
+            if (UnionDependencies(ref _arrangeDeps, session.Reads) && App is not null)
             {
                 App.UpdateBindingReadsForVisual(this, TerminalApp.DependencyKind.Arrange, _arrangeDeps!);
             }
 
             _arrangeDirty = false;
             _arrangeStamp = GetLayoutRunStamp(ref _arrangeRepeatedInLayout);
+            KeepProducts(TerminalApp.DependencyKind.Arrange, session.GetProducts());
             _hasLastArrange = true;
             _lastArrangeRect = finalRect;
         }
@@ -1464,7 +1514,7 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
                 buffer.PopClip();
             }
 
-            if (ReplaceDependencies(ref _renderDeps, session.GetDependencies()) && App is not null)
+            if (ReplaceDependencies(ref _renderDeps, session.Reads) && App is not null)
             {
                 App.UpdateBindingReadsForVisual(this, TerminalApp.DependencyKind.Render, _renderDeps!);
             }
@@ -1569,12 +1619,13 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
 
             OnDynamicUpdated();
 
-            if (ReplaceDependencies(ref _dynamicUpdateDeps, session.GetDependencies()) && App is not null)
+            if (ReplaceDependencies(ref _dynamicUpdateDeps, session.Reads) && App is not null)
             {
                 App.UpdateBindingReadsForVisual(this, TerminalApp.DependencyKind.DynamicUpdate, _dynamicUpdateDeps!);
             }
 
             _dynamicUpdateStamp = BindingManager.Current.GetRunStamp();
+            KeepProducts(TerminalApp.DependencyKind.DynamicUpdate, session.GetProducts());
         }
 
         if (metrics is not null)
@@ -1712,12 +1763,21 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
         return stamp;
     }
 
+    private void KeepProducts(TerminalApp.DependencyKind kind, RunProducts? products)
+    {
+        if (products is not null || _products is not null)
+        {
+            (_products ??= new RunProducts?[TerminalApp.DependencyKindCount])[(int)kind] = products;
+        }
+    }
+
     /// <summary>
     /// Gets a value indicating whether the last run of a phase ended before a write, so that it has not seen its value.
     /// </summary>
     /// <param name="kind">The phase.</param>
+    /// <param name="binding">The value that was written. A run ignores the changes of what it has created itself.</param>
     /// <param name="writeStamp">The value of <see cref="BindingManager.Clock"/> after the write.</param>
-    internal bool HasMissedWrite(TerminalApp.DependencyKind kind, long writeStamp)
+    internal bool HasMissedWrite(TerminalApp.DependencyKind kind, Binding binding, long writeStamp)
         => writeStamp > kind switch
         {
             TerminalApp.DependencyKind.DynamicUpdate => _dynamicUpdateStamp,
@@ -1726,7 +1786,8 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
             TerminalApp.DependencyKind.Arrange => _arrangeStamp,
             TerminalApp.DependencyKind.Render => _renderStamp,
             _ => throw new ArgumentOutOfRangeException(nameof(kind)),
-        };
+        }
+        && _products?[(int)kind]?.Contains(binding) != true;
 
     /// <summary>
     /// Gets a value indicating whether the result of <see cref="Measure(in LayoutConstraints)"/> is out of date.

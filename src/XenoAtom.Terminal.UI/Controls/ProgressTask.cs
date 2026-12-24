@@ -14,9 +14,10 @@ namespace XenoAtom.Terminal.UI.Controls;
 /// This type is primarily a state container (value/range) and is not part of the visual tree.
 /// The task can expose a visual label (for rich composition) that is hosted by a group column.
 /// </remarks>
-public partial class ProgressTask : DispatcherObject, IVisualElement
+public partial class ProgressTask : DispatcherObject, IVisualElement, ITrackedElement
 {
     private readonly Visual _label;
+    private ProgressTaskGroup? _owner;
     private readonly BindableList<ProgressTaskCellCustomization> _cellCustomizations;
 
     /// <summary>
@@ -69,6 +70,18 @@ public partial class ProgressTask : DispatcherObject, IVisualElement
     /// Required to make sure that bindings in this class don't participate during the creation of this task, but only when it is added to a visual tree.
     /// </summary>
     TerminalApp? IVisualElement.App => _label.App;
+
+    ITrackedElement? ITrackedElement.Container => _owner;
+
+    internal void Attach(ProgressTaskGroup owner) => _owner = owner;
+
+    internal void Detach(ProgressTaskGroup owner)
+    {
+        if (ReferenceEquals(_owner, owner))
+        {
+            _owner = null;
+        }
+    }
 
     /// <summary>
     /// Gets or sets the current progress value.

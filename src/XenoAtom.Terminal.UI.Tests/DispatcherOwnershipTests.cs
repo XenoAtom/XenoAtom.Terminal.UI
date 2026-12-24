@@ -126,6 +126,181 @@ public sealed class DispatcherOwnershipTests
         });
     }
 
+    [TestMethod]
+    public void UnattachedElement_ReadByAnApp_BelongsToItsThread()
+    {
+        var control = new TextBlock("before");
+        var unread = new TextBlock("before");
+        var task = new ProgressTask("task");
+        using (new LayoutTestApp(new TextBlock(() => $"{control.Text} {task.Value}")))
+        {
+            TestThreads.Run(() =>
+            {
+                unread.Text = "after";
+                Assert.Throws<InvalidOperationException>(() => control.Text = "after");
+                Assert.Throws<InvalidOperationException>(() => task.Value = 1);
+            });
+
+            Assert.AreEqual("before", control.Text);
+            Assert.AreEqual(0, task.Value);
+        }
+
+        TestThreads.Run(() =>
+        {
+            control.Text = "after";
+            task.Value = 1;
+        });
+        Assert.AreEqual("after", control.Text);
+        Assert.AreEqual(1, task.Value);
+    }
+
+    [TestMethod]
+    public void RemovedElement_ReadByAnotherVisual_StillBelongsToTheApp()
+    {
+        var control = new TextBlock("before");
+        var bar = new BarChartItem("bar", 1);
+        var chart = new BarChart { Items = { bar } };
+        var host = new VStack(control, chart);
+        using var app = new LayoutTestApp(new VStack(new TextBlock(() => $"{control.Text} {bar.Value}"), host));
+
+        host.Children.Remove(control);
+        chart.Items.Remove(bar);
+        app.Settle();
+
+        TestThreads.Run(() =>
+        {
+            Assert.Throws<InvalidOperationException>(() => control.Text = "after");
+            Assert.Throws<InvalidOperationException>(() => bar.Value = 2);
+        });
+    }
+
+    [TestMethod]
+    public void RemovedElement_ReadByItsContainerOnly_CanMoveToAnAppOnAnotherThread()
+    {
+        var control = new TextBlock("moved");
+        var bar = new BarChartItem("bar", 1);
+        var chart = new BarChart { Items = { bar } };
+        var panel = new VStack(control, chart);
+        var host = new VStack(panel);
+        using var app = new LayoutTestApp(host);
+
+        host.Children.Remove(panel);
+        app.Settle();
+
+        TestThreads.Run(() =>
+        {
+            using var next = new LayoutTestApp(panel);
+            control.Text = "changed";
+            bar.Value = 2;
+            next.Settle();
+            Assert.AreEqual("changed", next.Row(0));
+        });
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void ElementReadByAnApp_CannotBeAttachedToAnother(bool insideAPanel)
+    {
+        var control = new TextBlock("before");
+        Visual moved = insideAPanel ? new VStack(control) : control;
+        using var app = new LayoutTestApp(new TextBlock(() => control.Text!));
+
+        TestThreads.Run(() =>
+        {
+            var host = new VStack();
+            using var next = new LayoutTestApp(host);
+
+            Assert.Throws<InvalidOperationException>(() => host.Children.Add(moved));
+
+            Assert.IsEmpty(host.Children);
+            Assert.IsNull(moved.Parent);
+            Assert.IsNull(control.App);
+            Assert.IsFalse(control.CheckAccess());
+        });
+
+        control.Text = "after";
+        app.Settle();
+        Assert.AreEqual("after", app.Row(0));
+    }
+
+    [TestMethod]
+    public void ElementReadByAnApp_CannotBeTheRootOfAnother()
+    {
+        var control = new TextBlock("before");
+        var panel = new VStack(control);
+        using var app = new LayoutTestApp(new TextBlock(() => control.Text!));
+
+        TestThreads.Run(() =>
+        {
+            using var terminal = new TerminalInstance(new InMemoryTerminalBackend(new TerminalSize(30, 5)));
+            var next = CreateApp(panel, terminal);
+            Assert.Throws<InvalidOperationException>(next.BeginRun);
+            Assert.IsNull(control.App);
+            Assert.IsNull(Dispatcher.Current.AttachedApp);
+            Assert.IsFalse(control.CheckAccess());
+        });
+    }
+
+    [TestMethod]
+    public void ItemReadByAnApp_CannotBeAddedToAListOnAnotherThread()
+    {
+        var bar = new BarChartItem("bar", 1);
+        using var app = new LayoutTestApp(new TextBlock(() => $"{bar.Value}"));
+
+        TestThreads.Run(() =>
+        {
+            var chart = new BarChart();
+            Assert.Throws<InvalidOperationException>(() => chart.Items.Add(bar));
+            Assert.IsEmpty(chart.Items);
+        });
+    }
+
+    [TestMethod]
+    public void ListChangedOnAnotherThread_IsLeftAsItWas()
+    {
+        var visual = new VStack(new TextBlock("first"), new TextBlock("second"));
+        using var app = new LayoutTestApp(visual);
+        var version = visual.Children.Version;
+
+        TestThreads.Run(() =>
+        {
+            Assert.Throws<InvalidOperationException>(() => visual.Children.Add(new TextBlock("third")));
+            Assert.Throws<InvalidOperationException>(() => visual.Children.AddRange(new TextBlock("third")));
+            Assert.Throws<InvalidOperationException>(() => visual.Children.Insert(0, new TextBlock("third")));
+            Assert.Throws<InvalidOperationException>(() => visual.Children[0] = new TextBlock("third"));
+            Assert.Throws<InvalidOperationException>(() => visual.Children.RemoveAt(0));
+            Assert.Throws<InvalidOperationException>(() => visual.Children.RemoveRange(0, 1));
+            Assert.Throws<InvalidOperationException>(() => visual.Children.Move(0, 1));
+            Assert.Throws<InvalidOperationException>(visual.Children.Clear);
+        });
+
+        Assert.AreEqual(version, visual.Children.Version);
+        Assert.HasCount(2, visual.Children);
+        Assert.AreEqual("first", app.Row(0));
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void SourceOfAnAttachedElement_ChangedOnAnotherThread_IsLeftAsItWas(bool suppressed)
+    {
+        var source = new TextBlock("before");
+        var target = new TextBlock(((TextBlock.IBindings)source).Text);
+        using var app = new LayoutTestApp(target);
+
+        TestThreads.Run(() =>
+        {
+            using var suppression = suppressed ? BindingManager.Current.SuppressWriteTracking() : default;
+            Assert.Throws<InvalidOperationException>(() => source.Text = "after");
+        });
+        Assert.AreEqual("before", source.Text);
+
+        source.Text = "after";
+        app.Settle();
+        Assert.AreEqual("after", app.Row(0));
+    }
+
     private static TerminalApp CreateApp(Visual root, TerminalInstance terminal) => new(root, terminal, new TerminalAppOptions
     {
         HostKind = TerminalHostKind.Fullscreen,

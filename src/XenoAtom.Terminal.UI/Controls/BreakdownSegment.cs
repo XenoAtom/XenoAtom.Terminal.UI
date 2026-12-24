@@ -13,7 +13,7 @@ namespace XenoAtom.Terminal.UI.Controls;
 /// This type is a state container and is not itself a <see cref="Visual"/>. It participates in binding tracking once
 /// it is attached to a breakdown through the segments collection.
 /// </remarks>
-public sealed partial class BreakdownSegment : DispatcherObject, IVisualElement
+public sealed partial class BreakdownSegment : DispatcherObject, IVisualElement, ITrackedElement
 {
     private BreakdownChart? _owner;
 
@@ -38,6 +38,8 @@ public sealed partial class BreakdownSegment : DispatcherObject, IVisualElement
     }
 
     TerminalApp? IVisualElement.App => _owner?.App;
+
+    ITrackedElement? ITrackedElement.Container => _owner;
 
     /// <summary>
     /// Gets or sets the segment value.

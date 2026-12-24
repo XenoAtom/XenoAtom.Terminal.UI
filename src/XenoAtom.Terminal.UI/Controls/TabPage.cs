@@ -7,9 +7,9 @@ namespace XenoAtom.Terminal.UI.Controls;
 /// <summary>
 /// Represents a tab page with a header and a content visual.
 /// </summary>
-public sealed partial record class TabPage : IVisualElement, ICreationStamped
+public sealed partial record class TabPage : IVisualElement, ITrackedElement
 {
-    private readonly CreationStamp _created = CreationStamp.Next();
+    private readonly CreationScope _createdIn = CreationScope.Current;
     private TabControl? _owner;
     private Visual? _oldHeader;
     private Visual? _oldContent;
@@ -26,18 +26,23 @@ public sealed partial record class TabPage : IVisualElement, ICreationStamped
         IsEnabled = true;
     }
 
-    // Written out because a copy is a new element, with a creation stamp of its own. Initializers of fields do not run here.
+    // Written by hand because a copy is an element of its own: it is created where it is copied. It has to copy every other field.
     private TabPage(TabPage original)
     {
-        _created = CreationStamp.Next();
+        _createdIn = CreationScope.Current;
         _owner = original._owner;
         _oldHeader = original._oldHeader;
         _oldContent = original._oldContent;
         _header = original._header;
+        _headerBound = original._headerBound;
         _content = original._content;
+        _contentBound = original._contentBound;
         _isEnabled = original._isEnabled;
+        _isEnabledBound = original._isEnabledBound;
         _showCloseButton = original._showCloseButton;
+        _showCloseButtonBound = original._showCloseButtonBound;
         _data = original._data;
+        _dataBound = original._dataBound;
         RequestClosing = original.RequestClosing;
         Closed = original.Closed;
     }
@@ -60,7 +65,9 @@ public sealed partial record class TabPage : IVisualElement, ICreationStamped
     /// </remarks>
     public TerminalApp? App => _owner?.App;
 
-    CreationStamp ICreationStamped.Created => _created;
+    CreationScope ITrackedElement.CreatedIn => _createdIn;
+
+    ITrackedElement? ITrackedElement.Container => _owner;
 
     /// <summary>
     /// Gets or sets the tab header visual.
