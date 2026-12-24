@@ -100,21 +100,17 @@ public sealed class BindingManager
 
         VerifyWriteAccess(owner, accessor);
 
-        backingField = value;
-
         // Ensure the visual element is loaded to avoid tracking writes on unloaded elements
-        if (owner is IVisualElement { App: null })
+        if (owner is IVisualElement { App: null } || Volatile.Read(ref _suppressWriteTrackingCount) != 0)
         {
+            backingField = value;
             return true;
         }
 
-        if (Volatile.Read(ref _suppressWriteTrackingCount) == 0)
-        {
-            if (_tracking is null || _tracking.RegisterWrite(owner, accessor))
-            {
-                RaiseValueChanged(new Binding(owner, accessor));
-            }
-        }
+        // Before the value changes: a write that the running scope may not make leaves the property as it was.
+        _tracking?.RegisterWrite(owner, accessor);
+        backingField = value;
+        RaiseValueChanged(new Binding(owner, accessor));
         return true;
     }
 
@@ -548,7 +544,7 @@ public sealed class BindingManager
             }
         }
 
-        public bool RegisterWrite(object owner, BindingAccessor accessor)
+        public void RegisterWrite(object owner, BindingAccessor accessor)
         {
             var binding = new Binding(owner, accessor);
             // If we are both reading and then writing the same binding, we won't track the writes to avoid cycles
@@ -571,7 +567,6 @@ public sealed class BindingManager
             }
 
             _writes.Add(binding);
-            return true;
         }
     }
 

@@ -20,6 +20,23 @@ public sealed class BindingManagerTrackingTests
         var exception = Assert.Throws<InvalidOperationException>(() => state.Value = 1);
 
         Assert.Contains("State`1.Value", exception.Message);
+        Assert.AreEqual(0, state.Value);
+    }
+
+    [TestMethod]
+    public void RefusedWrite_CanBeRepeatedAfterTheRun()
+    {
+        var source = new State<string?>("before");
+        var target = new Controls.TextBlock(source);
+        using (BindingManager.Current.StartTracking())
+        {
+            _ = source.Value;
+            Assert.Throws<InvalidOperationException>(() => source.Value = "after");
+        }
+
+        source.Value = "after";
+
+        Assert.AreEqual("after", target.Text);
     }
 
     [TestMethod]
@@ -59,6 +76,7 @@ public sealed class BindingManagerTrackingTests
 
         Assert.Contains("State`1.Value", exception.Message);
         Assert.Contains("outer", exception.Message);
+        Assert.AreEqual(0, state.Value);
     }
 
     [TestMethod]
