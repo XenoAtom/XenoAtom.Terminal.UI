@@ -165,7 +165,8 @@ app.IsFrameDiagnosticsEnabled = true;          // collect without showing the ov
 var diagnostics = app.GetFrameDiagnostics();   // the last completed frame
 var layout = diagnostics.MeasureDuration + diagnostics.ArrangeDuration;
 var output = diagnostics.DiffOutputChars;      // characters written to the terminal
-var passes = diagnostics.LayoutPassCount;      // more than 1: see diagnostics.LayoutRepeatReason
+var passes = diagnostics.LayoutPassCount;
+var reason = app.GetLayoutRepeatReason();      // why the layout ran more than one pass, or null
 ```
 
 - `IsFrameDiagnosticsEnabled` collects diagnostics while the overlay is hidden. Collection starts with the next render pass; setting the property does not request one.

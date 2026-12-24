@@ -2,6 +2,8 @@
 // Licensed under the BSD-Clause 2 license.
 // See license.txt file in the project root for full license information.
 
+using System.Globalization;
+
 namespace XenoAtom.Terminal.UI;
 
 /// <summary>
@@ -26,16 +28,23 @@ internal static class DiagnosticText
 
     private static string GetName(Type type)
     {
+        if (type.IsArray)
+        {
+            return $"{GetName(type.GetElementType()!)}[{new string(',', type.GetArrayRank() - 1)}]";
+        }
+
+        // A compiler ends the name of a generic type with the number of its own arguments. The runtime accepts other names.
         var name = type.Name;
         var arityIndex = name.IndexOf('`');
-        if (arityIndex < 0 || !type.IsGenericType)
+        var arguments = type.GetGenericArguments();
+        if (arityIndex < 0
+            || !int.TryParse(name.AsSpan(arityIndex + 1), NumberStyles.None, CultureInfo.InvariantCulture, out var arity)
+            || arity > arguments.Length)
         {
             return name;
         }
 
         // The arguments of the containing types come first.
-        var arguments = type.GetGenericArguments();
-        var arity = int.Parse(name.AsSpan(arityIndex + 1), global::System.Globalization.CultureInfo.InvariantCulture);
         return $"{name.AsSpan(0, arityIndex)}<{string.Join(", ", arguments[^arity..].Select(GetName))}>";
     }
 }

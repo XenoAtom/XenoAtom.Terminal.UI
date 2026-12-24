@@ -62,6 +62,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
     private bool _debugOverlayVisible;
     private bool _frameDiagnosticsEnabled;
     private TerminalFrameDiagnostics _completedFrameDiagnostics;
+    private string? _completedLayoutRepeatReason;
     private DebugOverlayMetrics? _debugOverlayMetrics;
     private long _renderFrameIndex;
     private Task? _runTask;
@@ -155,9 +156,10 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
 
     /// <param name="Impact">The first phase that has to run again.</param>
     /// <param name="Visual">The visual that has to run it.</param>
-    /// <param name="Binding">The value that the visual has read before a write, or an empty binding when its size was used too early.</param>
+    /// <param name="Binding">The value that the visual has read before a write, or an empty binding when the visual itself has changed.</param>
     /// <param name="Phase">The phase that has read the value.</param>
-    private readonly record struct LayoutRepeatCause(LayoutImpact Impact, Visual Visual, Binding Binding, DependencyKind Phase)
+    /// <param name="IsSizeUsed">Whether the parent of the visual had already used its size.</param>
+    private readonly record struct LayoutRepeatCause(LayoutImpact Impact, Visual Visual, Binding Binding, DependencyKind Phase, bool IsSizeUsed)
     {
         public string? Describe()
         {
@@ -171,8 +173,9 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
                 return $"{DiagnosticText.Describe(Binding)}, read by {DiagnosticText.Describe(Phase, Visual)}";
             }
 
-            var size = $"size of {DiagnosticText.GetName(Visual)}";
-            return Visual.Parent is { } parent ? $"{size}, already used by {DiagnosticText.GetName(parent)}" : size;
+            return IsSizeUsed && Visual.Parent is { } parent
+                ? $"size of {DiagnosticText.GetName(Visual)}, already used by {DiagnosticText.GetName(parent)}"
+                : $"change of {DiagnosticText.GetName(Visual)} during the layout";
         }
     }
 
@@ -307,6 +310,21 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
         return _completedFrameDiagnostics;
     }
 
+    /// <summary>
+    /// Describes, for a developer, why the layout of the last completed frame ran more than one pass: a value that changed and the
+    /// visual that had already read it, or a visual whose size changed.
+    /// </summary>
+    /// <returns>
+    /// The reason of the last pass, or <see langword="null"/> when one pass was enough or when nothing is collected
+    /// (see <see cref="GetFrameDiagnostics"/>).
+    /// </returns>
+    /// <exception cref="InvalidOperationException">Called outside the UI thread.</exception>
+    public string? GetLayoutRepeatReason()
+    {
+        VerifyAccess();
+        return _completedLayoutRepeatReason;
+    }
+
     private void PublishFrameDiagnostics(DebugOverlayMetrics metrics)
     {
         // Collection was stopped or restarted during this frame (for example from a graphics presenter): its counters
@@ -331,9 +349,9 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
             RenderClipSkips = metrics.RenderClipSkips,
             LayoutPassCount = metrics.LayoutPassCount,
             IsLayoutUnsettled = metrics.IsLayoutUnsettled,
-            LayoutRepeatReason = metrics.LayoutRepeatReason,
             DebugOverlayBounds = metrics.OverlayComposited && metrics.HasOverlayRect ? metrics.OverlayRect : default,
         };
+        _completedLayoutRepeatReason = metrics.LayoutRepeatReason;
     }
 
     private void UpdateDiagnosticsSink()
@@ -344,6 +362,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
         if (_debugOverlayMetrics is null)
         {
             _completedFrameDiagnostics = default;
+            _completedLayoutRepeatReason = null;
         }
 
         _fullscreenHost?.SetMetricsSink(_debugOverlayMetrics);
@@ -2092,7 +2111,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
 
             visual.MarkMeasureDirty();
             marked = true;
-            RecordLayoutRepeat(LayoutImpact.Measure, visual, default, DependencyKind.Measure);
+            RecordLayoutRepeat(LayoutImpact.Measure, visual, default, DependencyKind.Measure, isSizeUsed: before.Used is not null);
         }
 
         _measuresBeforeChange.Clear();
@@ -2282,11 +2301,11 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
         return impact;
     }
 
-    private void RecordLayoutRepeat(LayoutImpact impact, Visual visual, Binding binding, DependencyKind phase)
+    private void RecordLayoutRepeat(LayoutImpact impact, Visual visual, Binding binding, DependencyKind phase, bool isSizeUsed = false)
     {
         if (_isInLayoutPass && _debugOverlayMetrics is not null && impact > _layoutRepeatCause.Impact)
         {
-            _layoutRepeatCause = new LayoutRepeatCause(impact, visual, binding, phase);
+            _layoutRepeatCause = new LayoutRepeatCause(impact, visual, binding, phase, isSizeUsed);
         }
     }
 
@@ -2381,11 +2400,12 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
 
                 var impact = ApplyBindingWrites();
                 settled = !MarkOutdatedMeasures() && impact == LayoutImpact.None && !needsMeasure;
-                if (_layoutRepeatCause.Impact != LayoutImpact.None)
+                if (!needsMeasure && _layoutRepeatCause.Impact != LayoutImpact.None)
                 {
                     repeatCause = _layoutRepeatCause;
-                    _layoutRepeatCause = default;
                 }
+
+                _layoutRepeatCause = default;
             }
         }
         finally

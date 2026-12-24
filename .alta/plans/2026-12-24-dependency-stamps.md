@@ -100,7 +100,7 @@ Every phase: failing tests first, implementation, docs, Release build and full t
 - [x] Debug overlay and `TerminalFrameDiagnostics`: layout passes, and the property and reader that keep a layout from settling
 - [x] Exception text names the phase and the visual
 - [x] Analyzer: backing field read (`XATUI010`), or `x++` on a bindable (`XATUI011`), in layout code
-- [x] The reads that it finds in `Header`, `Footer`, `StatusBar`, `Popup` and `RadioButton`
+- [x] The reads that it finds in `Popup` and `RadioButton`
 - [ ] Review
 
 ### Phase 7: final verification
@@ -134,7 +134,8 @@ Every phase: failing tests first, implementation, docs, Release build and full t
 - The state of a control that a selection, a search or a caret holds is tracked, so that other visuals can show it. Caches use a `LayoutTrigger`. The selection of a text has an accessor of its own: `[Bindable]` would make members of it public.
 - The nine private counters that are gone had public generated members, such as `TextBlock.Accessor.InteractionVersion` and `DataGridControl.BindColumnWidthVersion`. These are gone too: nothing outside of the control could make use of them.
 - A command that an update may call, such as `AppendLine`, does not make the update depend on what the command itself reads.
-- The analyzer looks at the body of a phase only. It reports what throws or is lost for certain, not every possible case.
+- The analyzer looks at the body of a phase and the local functions that it calls. It reports what is lost or can throw, not every possible case. A property that holds a child visual is exempt: to replace the child is never refused and always lays the parent out again. So `Header` and the like read their fields, and a child can replace another one while it is measured.
+- `TerminalFrameDiagnostics` stays a type without references, for `stackalloc`. The reason of a repeat, which is a text, comes from `TerminalApp.GetLayoutRepeatReason()`.
 
 ## Review log
 
@@ -144,4 +145,4 @@ Every phase: failing tests first, implementation, docs, Release build and full t
 - Phase 3, `5ea0db4`: 12 findings. 11 fixed in commits of their own. Not taken: number 12, an element that a run creates, attaches and then reads. It was followed before, and controls rely on it.
 - Phase 4, `1af197c` to `cecddf9`: 14 findings. 13 fixed in commits of their own. Number 12, the cost of a visual, is reduced for tracked writes only: to build one takes about 30 ns and 80 bytes more than on `97e9499`, out of 10 to 13 µs with its first layout.
 - Phase 5, `fa4cd84` and `20942f5`: 11 findings. Number 4 was fixed with those of phase 4. Number 5, the public members of the private counters, is a decision above; the selection has none any more. The others are fixed in commits of their own.
-
+- Phase 6, `02663cb` and `6ef7978`: 14 findings, all fixed in two commits.
