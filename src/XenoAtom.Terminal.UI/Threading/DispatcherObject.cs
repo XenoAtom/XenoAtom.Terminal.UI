@@ -148,10 +148,14 @@ public abstract class DispatcherObject : ITrackedElement
     /// <summary>
     /// Records that the run of the calling thread has read this object, which is not attached.
     /// </summary>
-    internal void AddReadUnattached()
+    /// <param name="isReaderAttached">Whether the app of the calling thread follows that run, and thus this object.</param>
+    internal void AddReadUnattached(bool isReaderAttached)
     {
         HasBeenReadUnattached = true;
-        AcquireCurrentDispatcher();
+        if (isReaderAttached)
+        {
+            AcquireCurrentDispatcher();
+        }
     }
 
     /// <summary>

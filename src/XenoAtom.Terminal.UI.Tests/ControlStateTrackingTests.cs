@@ -140,7 +140,24 @@ public sealed class ControlStateTrackingTests
 
         yield return ["DataGridControl", static () => new DataGridControl()];
         yield return ["CommandPalette", static () => new CommandPalette()];
-        yield return ["DocumentFlow", static () => new DocumentFlow { Items = { new DocumentFlowItem { Content = new FlowDocument().AddParagraph("text") } } }];
+        yield return ["DocumentFlow", static () => CreateFlow(1, static (document, text) => document.AddParagraph(text))];
+
+        // Most of these blocks are measured without being attached.
+        yield return ["DocumentFlow of 30 paragraphs", static () => CreateFlow(30, static (document, text) => document.AddParagraph(text))];
+        yield return ["DocumentFlow of 30 controls", static () => CreateFlow(30, static (document, text) => document.Add(new TextBlock(text)))];
+
+        static DocumentFlow CreateFlow(int count, Action<FlowDocument, string> addBlock)
+        {
+            var flow = new DocumentFlow();
+            for (var i = 0; i < count; i++)
+            {
+                var document = new FlowDocument();
+                addBlock(document, $"text {i}");
+                flow.Items.Add(new DocumentFlowItem { Content = document });
+            }
+
+            return flow;
+        }
     }
 
     [TestMethod]
