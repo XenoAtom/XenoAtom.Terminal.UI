@@ -51,9 +51,13 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
     private long _measureStamp;
     private long _arrangeStamp;
     private long _renderStamp;
-    private int _measureUsedInPass;
     private int _measureRepeatedInLayout;
     private int _arrangeRepeatedInLayout;
+
+    // What the parent has used of the results of Measure since it was last measured from the start.
+    private int _measureUsedInPass;
+    private bool _isMeasureUsedByMeasure;
+    private int _earlierMeasuresHash;
 
     private bool _dynamicUpdatesDirty;
     private bool _prepareChildrenDirty = true;
@@ -414,6 +418,12 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
         EnsureChildrenPrepared();
         return GetChild(index);
     }
+
+    // While a frame is drawn, an update or a preparation that is still out of date belongs to a layout that did not settle. To run it
+    // then would ask for the next layout, without an end.
+    internal int ArrangedChildrenCount => ChildrenCount;
+
+    internal Visual GetArrangedChild(int index) => GetChild(index);
 
     /// <summary>
     /// Attaches a child visual to this instance and connects it to the application if already attached.
@@ -831,6 +841,9 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
             _prepareChildrenDirty = true;
             _hasLastMeasure = false;
             _hasLastArrange = false;
+            _measureRepeatedInLayout = 0;
+            _arrangeRepeatedInLayout = 0;
+            _measureUsedInPass = 0;
             _measureDeps = null;
             _arrangeDeps = null;
             _prepareChildrenDeps = null;
@@ -1008,12 +1021,17 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
         VerifyAccess();
         EnsureDynamicUpdatesApplied();
         EnsureChildrenPrepared();
-        _measureUsedInPass = App?.LayoutPass ?? 0;
 
+        var isFirstUse = RegisterMeasureUse();
         if (!_measureDirty && _hasLastMeasure && constraints.Equals(_lastMeasureConstraints))
         {
             App?.DebugOverlayMetrics?.RecordMeasureCacheHit();
             return MeasureHints;
+        }
+
+        if (!isFirstUse)
+        {
+            _earlierMeasuresHash = HashCode.Combine(_earlierMeasuresHash, _lastMeasureConstraints, MeasureHints);
         }
 
         var previousDesiredWithoutMargin = _lastDesiredSizeWithoutMargin;
@@ -1072,6 +1090,29 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
         }
 
         return measureHints;
+    }
+
+    /// <summary>
+    /// Records that the parent uses the result of a Measure.
+    /// </summary>
+    /// <returns><see langword="true"/> when the parent has started over and has not used any other result yet.</returns>
+    private bool RegisterMeasureUse()
+    {
+        var pass = App?.LayoutPass ?? 0;
+        var isFirstUse = false;
+        if (pass != _measureUsedInPass)
+        {
+            _measureUsedInPass = pass;
+            isFirstUse = Parent is not { _measureDirty: false };
+            if (isFirstUse)
+            {
+                _isMeasureUsedByMeasure = false;
+                _earlierMeasuresHash = 0;
+            }
+        }
+
+        _isMeasureUsedByMeasure |= BindingManager.Current.IsRunning(TerminalApp.DependencyKind.Measure);
+        return isFirstUse;
     }
 
     /// <summary>
@@ -1402,9 +1443,6 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
             return;
         }
 
-        EnsureDynamicUpdatesApplied();
-        EnsureChildrenPrepared();
-
         var metrics = App?.DebugOverlayMetrics;
         bool visible;
         using (var session = BindingManager.Current.StartTracking(this, TerminalApp.DependencyKind.Render))
@@ -1440,10 +1478,9 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
         }
 
         buffer.PushClip(Bounds);
-        for (var i = 0; i < ChildrenCount; i++)
+        for (var i = 0; i < ArrangedChildrenCount; i++)
         {
-            var child = GetChild(i);
-            child.RenderTree(buffer);
+            GetArrangedChild(i).RenderTree(buffer);
         }
         buffer.PopClip();
     }
@@ -1574,6 +1611,14 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
     }
 
     /// <summary>
+    /// The results of <see cref="Measure(in LayoutConstraints)"/> that a parent has used.
+    /// </summary>
+    /// <param name="Constraints">The constraints of the last one.</param>
+    /// <param name="Hints">The last one.</param>
+    /// <param name="EarlierHash">A hash of the others, or 0 when there is no other.</param>
+    internal readonly record struct UsedMeasures(LayoutConstraints Constraints, SizeHints Hints, int EarlierHash);
+
+    /// <summary>
     /// Invoked when the dynamic state of the object has been updated.
     /// </summary>
     protected virtual void OnDynamicUpdated()
@@ -1646,14 +1691,14 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
     /// Gets the stamp of a Measure or an Arrange that is about to end.
     /// </summary>
     /// <remarks>
-    /// A run that changes a list that it has read is out of date from its start. It is repeated, but only once per layout:
-    /// a control that fills a list each time it is arranged would never settle.
+    /// A run that changes what it has read is out of date from its start. For a list it is repeated only once per layout: a control
+    /// that fills a list each time it is arranged would never settle.
     /// </remarks>
     private long GetLayoutRunStamp(ref int repeatedInLayout)
     {
         var manager = BindingManager.Current;
-        var stamp = manager.GetRunStamp();
-        if (stamp == manager.Clock || App is not { } app)
+        var stamp = manager.GetRunStamp(out var hasOnlyMissedLists);
+        if (!hasOnlyMissedLists || App is not { } app)
         {
             return stamp;
         }
@@ -1689,14 +1734,21 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
     internal bool IsMeasureDirty => _measureDirty;
 
     /// <summary>
-    /// Gets the constraints of the last run of <see cref="Measure(in LayoutConstraints)"/>.
+    /// Gets the results of <see cref="Measure(in LayoutConstraints)"/> that the layout of the parent relies on.
     /// </summary>
-    internal LayoutConstraints LastMeasureConstraints => _lastMeasureConstraints;
+    /// <param name="pass">The running pass.</param>
+    /// <returns>The results, or <see langword="null"/> when the parent has yet to ask for one, or for a new one.</returns>
+    internal UsedMeasures? GetUsedMeasures(int pass)
+        => !_measureDirty && (_measureUsedInPass == pass || (_isMeasureUsedByMeasure && Parent is { _measureDirty: false }))
+            ? new UsedMeasures(_lastMeasureConstraints, MeasureHints, _earlierMeasuresHash)
+            : null;
 
     /// <summary>
-    /// Gets the value of <see cref="TerminalApp.LayoutPass"/> when <see cref="Measure(in LayoutConstraints)"/> was last called.
+    /// Gets a value indicating whether <see cref="Measure(in LayoutConstraints)"/> still gives the results that the parent has used.
     /// </summary>
-    internal int MeasureUsedInPass => _measureUsedInPass;
+    /// <returns><see langword="false"/> also when only another run could tell.</returns>
+    internal bool AreMeasuresUpToDate(in UsedMeasures used)
+        => used.EarlierHash == 0 && _lastMeasureConstraints.Equals(used.Constraints) && MeasureHints.Equals(used.Hints);
 
     internal void MarkDynamicUpdateDirtyLocal()
     {
@@ -1747,11 +1799,19 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
     //    }
     //}
 
+    // While the tree is measured or arranged, an earlier run of the same pass can have read, under other constraints, what the next one
+    // does not read. Its dependencies stay.
+    private bool KeepsLayoutDependencies => App is { IsRunningLayoutPhase: true };
+
     internal void MarkMeasureDirtyLocal()
     {
         _measureDirty = true;
         _hasLastMeasure = false;
-        _measureDeps = null;
+        if (!KeepsLayoutDependencies)
+        {
+            _measureDeps = null;
+        }
+
         MarkArrangeDirtyLocal();
     }
 
@@ -1774,13 +1834,13 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
     /// </summary>
     internal void InvalidateMeasure()
     {
-        App?.RequestLayout(this);
+        App?.RequestLayout(this, isLaidOutByItself: true);
         MarkMeasureDirty();
     }
 
     private void InvalidateDynamicUpdates()
     {
-        App?.RequestLayout(this);
+        App?.RequestLayout(this, isLaidOutByItself: false);
         MarkDynamicUpdateDirty();
     }
 
@@ -1788,7 +1848,10 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
     {
         _arrangeDirty = true;
         _hasLastArrange = false;
-        _arrangeDeps = null;
+        if (!KeepsLayoutDependencies)
+        {
+            _arrangeDeps = null;
+        }
     }
 
     internal void MarkArrangeDirty()

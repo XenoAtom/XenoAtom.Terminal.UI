@@ -97,9 +97,13 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
 
     private bool _pendingRenderHasLayoutImpact;
     private bool _isInLayoutPass;
-    private bool _comparedMeasuresAcrossConstraints;
-    private int _unsettledLayouts;
-    private readonly Dictionary<Visual, MeasureResult?> _measuresBeforeChange = new(ReferenceEqualityComparer.Instance);
+    private bool _isRepeatingLayout;
+
+    // For the running pass: the visuals changed during it, with the sizes that their parent had used before.
+    private readonly Dictionary<Visual, MeasuresBeforeChange> _measuresBeforeChange = new(ReferenceEqualityComparer.Instance);
+
+    // For the running layout: the sizes that have made it repeat a pass.
+    private readonly HashSet<(Visual Visual, Visual.UsedMeasures Measures)> _repeatedMeasures = [];
     private bool _pendingRenderDirtyRectValid;
     private Rectangle _pendingRenderDirtyRect;
     private bool _forceNextFullRepaint;
@@ -139,7 +143,9 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
         Measure = 2,
     }
 
-    private readonly record struct MeasureResult(LayoutConstraints Constraints, SizeHints Hints, bool IsInterrupted = false);
+    /// <param name="Used">What the parent had used before the change, or <see langword="null"/> when it had not used anything.</param>
+    /// <param name="IsInterrupted">Whether the change was made while the visual was being measured.</param>
+    private readonly record struct MeasuresBeforeChange(Visual.UsedMeasures? Used, bool IsInterrupted);
 
     private enum SceneRenderMode
     {
@@ -190,6 +196,11 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
     /// Gets a number that changes with every pass of a layout.
     /// </summary>
     internal int LayoutPass { get; private set; }
+
+    /// <summary>
+    /// Gets a value indicating whether the tree is being measured or arranged.
+    /// </summary>
+    internal bool IsRunningLayoutPhase { get; private set; }
 
     /// <summary>
     /// Gets the number of passes that the last layout needed.
@@ -1345,7 +1356,11 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
     /// <remarks>
     /// Called before the visual is marked, so that a size that the running pass has already used is still known.
     /// </remarks>
-    internal void RequestLayout(Visual visual)
+    /// <param name="visual">The visual that changes.</param>
+    /// <param name="isLaidOutByItself">
+    /// Whether the visual takes the change into account when it makes it itself while it is measured or arranged, as for its children.
+    /// </param>
+    internal void RequestLayout(Visual visual, bool isLaidOutByItself)
     {
         if (!_isInLayoutPass)
         {
@@ -1355,16 +1370,16 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
         }
 
         var bindingManager = BindingManager.Current;
-        if (bindingManager.IsRunning(visual, DependencyKind.Measure) || bindingManager.IsRunning(visual, DependencyKind.Arrange))
+        if (isLaidOutByItself
+            && (bindingManager.IsRunning(visual, DependencyKind.Measure) || bindingManager.IsRunning(visual, DependencyKind.Arrange)))
         {
-            // It changes its own children, and lays them out itself.
             return;
         }
 
         if (bindingManager.IsRunningOrWaiting(visual, DependencyKind.Measure))
         {
-            // One of its descendants changes it while it is measured: it may already be past the change.
-            _measuresBeforeChange[visual] = new MeasureResult(default, default, IsInterrupted: true);
+            // It may already be past the change.
+            _measuresBeforeChange[visual] = new MeasuresBeforeChange(Used: null, IsInterrupted: true);
             return;
         }
 
@@ -1998,14 +2013,19 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
     }
 
     /// <summary>
-    /// Keeps the result of a Measure that a change makes out of date, when this pass has already used it.
+    /// Keeps the sizes that the parent of a visual has used, when a change makes them out of date.
     /// </summary>
     private void KeepMeasureBeforeChange(Visual visual)
     {
-        MeasureResult? result = visual.MeasureUsedInPass == LayoutPass && !visual.IsMeasureDirty
-            ? new MeasureResult(visual.LastMeasureConstraints, visual.MeasureHints)
-            : null;
-        _measuresBeforeChange.TryAdd(visual, result);
+        var used = visual.GetUsedMeasures(LayoutPass);
+        if (used is null || (_measuresBeforeChange.TryGetValue(visual, out var before) && before.IsInterrupted))
+        {
+            _measuresBeforeChange.TryAdd(visual, default);
+            return;
+        }
+
+        // They include those kept at an earlier change.
+        _measuresBeforeChange[visual] = new MeasuresBeforeChange(used, IsInterrupted: false);
     }
 
     /// <summary>
@@ -2014,6 +2034,10 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
     /// <remarks>
     /// The stamp of a visual tells about its last run only. A parent can measure a child in Measure and once more in Arrange:
     /// the child is then up to date, but the size of the parent is not.
+    /// <para>
+    /// When the sizes cannot be compared, another pass has to tell. A pass in which the parent has used the same sizes as in an
+    /// earlier one ends that: a visual that measures a child, changes it and measures it again would never settle.
+    /// </para>
     /// </remarks>
     /// <returns><see langword="true"/> when a visual was marked.</returns>
     private bool MarkOutdatedMeasures()
@@ -2038,38 +2062,10 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
         _measuresBeforeChange.Clear();
         return marked;
 
-        bool IsOutdated(Visual visual, MeasureResult? before)
-        {
-            if (visual.IsMeasureDirty)
-            {
-                return true;
-            }
-
-            if (before is not { } result)
-            {
-                return false;
-            }
-
-            if (result.IsInterrupted)
-            {
-                return true;
-            }
-
-            if (visual.LastMeasureConstraints.Equals(result.Constraints))
-            {
-                return !visual.MeasureHints.Equals(result.Hints);
-            }
-
-            // Sizes under different constraints tell nothing. Measure once more to be sure, but only once per layout: a visual
-            // that is always measured with two constraints would never settle.
-            if (_comparedMeasuresAcrossConstraints)
-            {
-                return false;
-            }
-
-            _comparedMeasuresAcrossConstraints = true;
-            return true;
-        }
+        bool IsOutdated(Visual visual, MeasuresBeforeChange before)
+            => visual.IsMeasureDirty
+               || before.IsInterrupted
+               || (before.Used is { } used && !visual.AreMeasuresUpToDate(used) && _repeatedMeasures.Add((visual, used)));
     }
 
     internal void UpdateBindingReadsForVisual(Visual visual, DependencyKind kind, IReadOnlyCollection<Binding> reads)
@@ -2252,7 +2248,6 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
         var settled = false;
 
         LayoutIndex++;
-        _comparedMeasuresAcrossConstraints = false;
         _isInLayoutPass = true;
         try
         {
@@ -2263,39 +2258,46 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
                 _measuresBeforeChange.Clear();
 
                 var startTimestamp = metrics is null ? 0 : Stopwatch.GetTimestamp();
+                IsRunningLayoutPhase = true;
                 Root.Measure(constraints);
+                IsRunningLayoutPhase = false;
                 if (metrics is not null)
                 {
                     measureTicks += Math.Max(0, Stopwatch.GetTimestamp() - startTimestamp);
                 }
 
                 // The last pass arranges in any case, so that a layout that does not settle still has bounds.
-                if (NeedsMeasure() && pass < MaxLayoutPasses)
+                var needsMeasure = NeedsMeasure();
+                if (needsMeasure && pass < MaxLayoutPasses)
                 {
                     continue;
                 }
 
                 startTimestamp = metrics is null ? 0 : Stopwatch.GetTimestamp();
                 var finalHeight = arrangeHeightFromDesiredSize ? Root.DesiredSize.Height : arrangeHeight;
+                IsRunningLayoutPhase = true;
                 Root.Arrange(new Rectangle(0, 0, arrangeWidth, finalHeight));
+                IsRunningLayoutPhase = false;
                 if (metrics is not null)
                 {
                     arrangeTicks += Math.Max(0, Stopwatch.GetTimestamp() - startTimestamp);
                 }
 
                 var impact = ApplyBindingWrites();
-                settled = !MarkOutdatedMeasures() && impact == LayoutImpact.None;
+                settled = !MarkOutdatedMeasures() && impact == LayoutImpact.None && !needsMeasure;
             }
         }
         finally
         {
             _isInLayoutPass = false;
+            IsRunningLayoutPhase = false;
+            _repeatedMeasures.Clear();
         }
 
         // Draw a layout that does not settle and try once more. After that it waits for the next change, so that the app
         // stays responsive.
-        _unsettledLayouts = settled ? 0 : _unsettledLayouts + 1;
-        _pendingRenderHasLayoutImpact = _unsettledLayouts == 1;
+        _isRepeatingLayout = !settled && !_isRepeatingLayout;
+        _pendingRenderHasLayoutImpact = _isRepeatingLayout;
         if (_pendingRenderHasLayoutImpact)
         {
             RequestRender();
@@ -2333,6 +2335,9 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
     {
         EnsureFocusInScope();
         _pendingRenderHasLayoutImpact |= ApplyBindingWrites() != LayoutImpact.None;
+
+        // This frame shows what changed so far, except for a full repaint that has to wait until it is drawn.
+        _renderRequested = _deferredFullRepaintRequest;
 
         _inlineLiveRegionTopRow = null;
         _renderFrameIndex++;
@@ -2641,8 +2646,6 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
             return;
         }
 
-        var childrenCount = visual.GetChildrenCount();
-
         if (_graphicsRenderableVisuals.TryGetValue(visual, out var graphics))
         {
             using var session = BindingManager.Current.StartTracking(visual, DependencyKind.GraphicsRender);
@@ -2651,10 +2654,9 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
             visual.UpdateGraphicsRenderDependencies(session.GetDependencies());
         }
 
-        for (var i = 0; i < childrenCount; i++)
+        for (var i = 0; i < visual.ArrangedChildrenCount; i++)
         {
-            var child = visual.GetChildUnsafe(i);
-            CollectGraphicsCommandsRecursive(child, effectiveClip);
+            CollectGraphicsCommandsRecursive(visual.GetArrangedChild(i), effectiveClip);
         }
     }
 

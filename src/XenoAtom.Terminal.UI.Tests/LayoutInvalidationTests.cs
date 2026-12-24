@@ -160,6 +160,17 @@ public sealed class LayoutInvalidationTests
     }
 
     [TestMethod]
+    [DataRow(Phase.Measure)]
+    [DataRow(Phase.Arrange)]
+    public void RegisteringAnUpdateOfTheRunningVisual_LaysItOutAgain(Phase phase)
+    {
+        var visual = new SelfUpdatingVisual(phase);
+        using var app = new LayoutTestApp(new VStack(visual));
+
+        Assert.AreEqual(3, visual.Bounds.Height);
+    }
+
+    [TestMethod]
     public void AVisualThatReplacesItsOwnChildInArrange_NeedsOnePass()
     {
         var control = new RealizingVisual();
@@ -231,6 +242,32 @@ internal sealed class PlainModelVisual : Visual
     public int Rows { get; set; } = 1;
 
     protected override SizeHints MeasureCore(in LayoutConstraints constraints) => SizeHints.Fixed(new Size(3, Rows));
+}
+
+/// <summary>
+/// Registers an update of itself in one of its phases, which changes its height.
+/// </summary>
+internal sealed class SelfUpdatingVisual(LayoutInvalidationTests.Phase phase) : Visual
+{
+    private int _rows = 1;
+    private bool _done;
+
+    protected override SizeHints MeasureCore(in LayoutConstraints constraints)
+    {
+        Register(LayoutInvalidationTests.Phase.Measure);
+        return SizeHints.Fixed(new Size(3, _rows));
+    }
+
+    protected override void ArrangeCore(in Rectangle finalRect) => Register(LayoutInvalidationTests.Phase.Arrange);
+
+    private void Register(LayoutInvalidationTests.Phase current)
+    {
+        if (current == phase && !_done)
+        {
+            _done = true;
+            RegisterDynamicUpdate(_ => _rows = 3);
+        }
+    }
 }
 
 /// <summary>

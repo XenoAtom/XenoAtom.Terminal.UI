@@ -63,7 +63,7 @@ Every phase: failing tests first, implementation, docs, Release build and full t
 - [x] `RequestLayoutStabilization` removed
 - [x] Bugs 1 and 3, a change shown in one frame
 - [x] Test: random actions, also overlapping ones, give the screen of a full layout (`LayoutConsistencyTests`)
-- [ ] Review
+- [x] Review
 
 ### Phase 3: nothing lost
 
@@ -115,8 +115,11 @@ Every phase: failing tests first, implementation, docs, Release build and full t
 - `LayoutTrigger` comes in phase 2 and the opt-in attribute in phase 4, where they are first needed, instead of phase 5.
 - The default exception stays. A property opts in one by one.
 - `LayoutTrigger` is public: a control of the user can need it as `DocumentFlow` does.
-- A run that changes a list it has read is out of date from its start. Updates and `PrepareChildren` repeat until they settle, Measure and Arrange once per layout: a control that fills a list each time it is arranged would never settle.
-- A stamp tells about the last run only. When a change makes a size out of date that the pass has used, the pass keeps it and compares it at the end of the phase.
+- A run that changes what it has read is out of date from its start, and repeats until it settles. For a list, Measure and Arrange repeat once per layout: a control that fills a list each time it is arranged would never settle.
+- A stamp tells about the last run only. When a change makes a size out of date that the parent has used, the pass keeps it and compares it at the end of the phase. Sizes under several constraints cannot be compared: the pass repeats, until the parent uses the same ones again.
+- For the same reason the dependencies of a visual only grow while the tree is measured or arranged.
+- A write is refused as a whole: the bound values are checked before their source changes.
+- Drawing runs no update and no preparation. One that never settles would otherwise ask for a frame in every frame.
 - An element carries a creation stamp, and a run ignores what is newer than its start. The stamps of all elements compare equal, so that the record `TabPage` keeps its value equality.
 - A run also ignores an existing element that it has placed in something it created: to run again would add it to a second parent.
 - An element that a run has read before it was attached may be written by that run. The run is out of date and runs again.
@@ -126,4 +129,5 @@ Every phase: failing tests first, implementation, docs, Release build and full t
 
 - Phase 0, `da86ad8`: 11 findings. 1 to 7 fixed in phase 2, 8 to 10 are steps of phase 3, 11 of phase 4.
 - Phase 1, `bdf3b61` and `1282f1c`: 5 findings and one older gap (`CodeEditor.NotifyLineVisualChanged`), all fixed in phase 2.
+- Phase 2, `328ca60` to `efc3cc0`: 12 findings, all fixed in commits of their own after phase 3.
 

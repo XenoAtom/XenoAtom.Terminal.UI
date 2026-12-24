@@ -76,7 +76,11 @@ public sealed class LayoutSettleTests
     public void VisualMeasuredAgainInArrange_AfterAWrite_StillReachesTheSizeOfItsParent(bool sameConstraints)
     {
         var height = new State<int>(1);
-        var parent = new RemeasuringHost(new Bar(() => new Size(5, height.Value)), sameConstraints);
+        LayoutConstraints measured = default;
+        var parent = new Host(
+            new Bar(() => new Size(5, height.Value)),
+            (child, constraints) => child.Measure(measured = constraints).Natural,
+            (child, rect) => child.Measure(sameConstraints ? measured : new LayoutConstraints(0, rect.Width, 0, 10)));
         var below = new TextBlock("below");
         using var app = new LayoutTestApp(new VStack(new ArrangeAction(_ => height.Value = 3), parent, below), 30, 8);
 
@@ -145,7 +149,13 @@ public sealed class LayoutSettleTests
         // Every Measure of the host changes the width that its child has already used.
         var width = new State<int>(1);
         var bar = new Bar(() => new Size(width.Value, 1));
-        var host = new MeasureActionHost(bar, () => width.Value = width.Value == 1 ? 2 : 1);
+        var next = 1;
+        var host = new Host(bar, (child, constraints) =>
+        {
+            var size = child.Measure(constraints).Natural;
+            width.Value = next = 3 - next;
+            return size;
+        });
         using var app = new LayoutTestApp(new VStack(host), 30, 4);
 
         Assert.IsGreaterThan(0, bar.Bounds.Width);
@@ -207,20 +217,259 @@ public sealed class LayoutSettleTests
 
             return new Size(1, 1);
         });
-        var host = new CountHost(items, child);
+        var count = -1;
+        var host = new Host(child, (visual, constraints) =>
+        {
+            count = items.Count;
+            return visual.Measure(constraints).Natural;
+        });
         using var app = new LayoutTestApp(new VStack(host), 30, 4);
 
-        Assert.AreEqual(1, host.MeasuredCount);
+        Assert.AreEqual(1, count);
     }
 
     [TestMethod]
-    public void ParentThatMeasuresItsChildTwice_AroundAWrite_UsesTheNewSize()
+    public void ParentsThatMeasureTheirChildTwice_AroundAWrite_UseTheNewSize()
+    {
+        var first = CreateWidthThenHeightHost(new State<int>(2), 8);
+        var second = CreateWidthThenHeightHost(new State<int>(2), 8);
+        using var app = new LayoutTestApp(new VStack(first, second).HorizontalAlignment(Align.Start), 40, 4);
+
+        Assert.AreEqual(8, first.DesiredSize.Width);
+        Assert.AreEqual(8, second.DesiredSize.Width);
+    }
+
+    [TestMethod]
+    public void ParentThatMeasuresItsChildTwice_AroundSeveralWrites_UsesTheLastSize()
+    {
+        var host = CreateWidthThenHeightHost(new State<int>(2), 4, 6, 8);
+        using var app = new LayoutTestApp(new VStack(host), 40, 4);
+
+        Assert.AreEqual(8, host.DesiredSize.Width);
+    }
+
+    [TestMethod]
+    public void ParentThatAlwaysChangesItsChildBetweenTwoMeasures_Settles()
+    {
+        // It asks for both sizes each time, so to run again gives the same.
+        var wide = new State<bool>(false);
+        var host = new Host(new Bar(() => new Size(wide.Value ? 8 : 2, 1)), (child, constraints) =>
+        {
+            wide.Value = false;
+            var narrow = child.Measure(constraints).Natural.Width;
+            wide.Value = true;
+            return new Size(narrow + child.Measure(constraints).Natural.Width, 1);
+        });
+        using var app = new LayoutTestApp(new VStack(host), 40, 4);
+
+        Assert.AreEqual(10, host.DesiredSize.Width);
+        Assert.IsLessThanOrEqualTo(2, app.App.LastLayoutPassCount);
+    }
+
+    [TestMethod]
+    public void ValueReadOnlyUnderTheFirstConstraints_IsStillADependency()
     {
         var width = new State<int>(2);
-        var host = new WidthThenHeightHost(new Bar(() => new Size(width.Value, 1)), () => width.Value = 8);
-        using var app = new LayoutTestApp(new VStack(host).HorizontalAlignment(Align.Start), 30, 4);
+        var written = false;
+        var host = new Host(new Bar(constraints => new Size(constraints.MaxWidth > 20 ? width.Value : 1, 1)), (child, constraints) =>
+        {
+            var narrow = new LayoutConstraints(0, 20, 0, constraints.MaxHeight);
+            var ideal = child.Measure(constraints).Natural.Width;
+            child.Measure(narrow);
+            if (!written)
+            {
+                written = true;
+                width.Value = 8;
+            }
 
-        Assert.AreEqual(8, host.MeasureHints.Natural.Width);
+            return new Size(ideal, child.Measure(narrow).Natural.Height);
+        });
+        using var app = new LayoutTestApp(host, 40, 4);
+        Assert.AreEqual(8, host.DesiredSize.Width);
+
+        width.Value = 12;
+        app.Settle();
+
+        Assert.AreEqual(12, host.DesiredSize.Width);
+    }
+
+    [TestMethod]
+    public void SizeChangedInArrange_WhenTheMeasureOfTheParentWasCached_ReachesTheParent()
+    {
+        var width = new State<int>(2);
+        var isWide = new State<bool>(false);
+        LayoutConstraints measured = default;
+        var host = new Host(
+            new Bar(() => new Size(width.Value, 1)),
+            (child, constraints) => child.Measure(measured = constraints).Natural,
+            (child, _) =>
+            {
+                if (isWide.Value)
+                {
+                    width.Value = 8;
+                }
+
+                child.Measure(measured);
+            });
+        using var app = new LayoutTestApp(new VStack(host), 40, 4);
+
+        isWide.Value = true;
+        app.Settle();
+
+        Assert.AreEqual(8, host.DesiredSize.Width);
+    }
+
+    [TestMethod]
+    public void WriteBeforeTheFirstMeasureOfAPass_DoesNotHideOneAfterIt()
+    {
+        var width = new State<int>(2);
+        var isWide = new State<bool>(false);
+        var written = false;
+        var host = new Host(new Bar(() => new Size(width.Value, 1)), (child, constraints) =>
+        {
+            var write = isWide.Value && !written;
+            if (write)
+            {
+                width.Value = 4;
+            }
+
+            var ideal = child.Measure(constraints).Natural.Width;
+            if (write)
+            {
+                written = true;
+                width.Value = 8;
+            }
+
+            return new Size(ideal, child.Measure(constraints).Natural.Height);
+        });
+        using var app = new LayoutTestApp(new VStack(host), 40, 4);
+
+        isWide.Value = true;
+        app.Settle();
+
+        Assert.AreEqual(8, host.DesiredSize.Width);
+    }
+
+    [TestMethod]
+    [DataRow(9)]
+    [DataRow(16)]
+    public void SizeThatNeedsMoreThanOneLayout_IsReachedInTheNextFrame(int lastWidth)
+    {
+        var width = new State<int>(1);
+        var next = 1;
+        var host = new Host(new Bar(() => new Size(width.Value, 1)), (child, constraints) =>
+        {
+            var size = child.Measure(constraints).Natural;
+            if (next < lastWidth)
+            {
+                width.Value = ++next;
+            }
+
+            return size;
+        });
+        using var app = new LayoutTestApp(new VStack(host), 40, 4);
+
+        Assert.AreEqual(lastWidth, host.DesiredSize.Width);
+    }
+
+    [TestMethod]
+    public void LayoutThatDidNotSettle_LeavesTheNextChangeAllItsPasses()
+    {
+        var changed = new LayoutTrigger();
+        var width = 1;
+        var lastWidth = 100;
+        var visual = new Bar(
+            () =>
+            {
+                changed.Track();
+                return new Size(width, 1);
+            },
+            () =>
+            {
+                if (width < lastWidth)
+                {
+                    width++;
+                    changed.Raise();
+                }
+            });
+        using var app = new LayoutTestApp(new VStack(visual), 40, 4);
+
+        lastWidth = width + 9;
+        changed.Raise();
+        app.Settle();
+
+        Assert.AreEqual(lastWidth, visual.DesiredSize.Width);
+    }
+
+    [TestMethod]
+    public void TriggerRaisedByThePhaseThatTracksIt_RepeatsThePhaseUntilNothingChanges()
+    {
+        var changed = new LayoutTrigger();
+        var width = 1;
+        var visual = new Bar(() =>
+        {
+            changed.Track();
+            var result = new Size(width, 1);
+            if (width < 4)
+            {
+                width++;
+                changed.Raise();
+            }
+
+            return result;
+        });
+        using var app = new LayoutTestApp(new VStack(visual), 40, 4);
+
+        Assert.AreEqual(4, visual.DesiredSize.Width);
+    }
+
+    [TestMethod]
+    public void VisualMovedToAnotherApp_RepeatsItsFirstLayoutThere()
+    {
+        var items = new BindableList<int>();
+        var visual = new Bar(() =>
+        {
+            var result = new Size(1 + items.Count, 1);
+            if (items.Count == 0)
+            {
+                items.Add(1);
+            }
+
+            return result;
+        });
+        var root = new VStack(visual);
+        using (new LayoutTestApp(root))
+        {
+            Assert.AreEqual(2, visual.DesiredSize.Width);
+        }
+
+        root.Children.Clear();
+        items.Clear();
+        using var app = new LayoutTestApp(new VStack(visual));
+
+        Assert.AreEqual(2, visual.DesiredSize.Width);
+    }
+
+    [TestMethod]
+    public void UpdateThatNeverSettles_LeavesTheAppIdle()
+    {
+        var items = new BindableList<int> { 0 };
+        var text = new TextBlock("text");
+        text.Update(_ => items[0] = 1 - items[0]);
+        using var app = new LayoutTestApp(new VStack(text), 30, 4);
+
+        Assert.AreEqual("text", app.Row(0));
+        Assert.IsFalse(app.Tick());
+    }
+
+    [TestMethod]
+    public void ChildrenAttachedAgainByEveryPreparation_LeaveTheAppIdle()
+    {
+        var panel = new RebuildingPanel();
+        using var app = new LayoutTestApp(new VStack(panel), 30, 4);
+
+        Assert.AreEqual("row", app.Row(0));
+        Assert.IsFalse(app.Tick());
     }
 
     [TestMethod]
@@ -300,15 +549,38 @@ public sealed class LayoutSettleTests
         }
     }
 
-    /// <summary>A visual with a computed size, drawn with '#'.</summary>
-    private sealed class Bar(Func<Size> size, Action? arrange = null) : Visual
+    /// <summary>
+    /// Creates a visual that asks its child for a width, changes that width to the next of the given values, then measures the child
+    /// under a narrower constraint for its height.
+    /// </summary>
+    private static Host CreateWidthThenHeightHost(State<int> width, params int[] nextWidths)
     {
+        var next = 0;
+        return new Host(new Bar(() => new Size(width.Value, 1)), (child, constraints) =>
+        {
+            var ideal = child.Measure(constraints).Natural.Width;
+            if (next < nextWidths.Length)
+            {
+                width.Value = nextWidths[next++];
+            }
+
+            return new Size(ideal, child.Measure(new LayoutConstraints(0, 20, 0, constraints.MaxHeight)).Natural.Height);
+        });
+    }
+
+    /// <summary>A visual with a computed size, drawn with '#'.</summary>
+    private sealed class Bar(Func<LayoutConstraints, Size> size, Action? arrange = null) : Visual
+    {
+        public Bar(Func<Size> size, Action? arrange = null) : this(_ => size(), arrange)
+        {
+        }
+
         public int MeasureCount { get; private set; }
 
         protected override SizeHints MeasureCore(in LayoutConstraints constraints)
         {
             MeasureCount++;
-            return SizeHints.Fixed(size());
+            return SizeHints.Fixed(size(constraints));
         }
 
         protected override void ArrangeCore(in Rectangle finalRect) => arrange?.Invoke();
@@ -330,18 +602,22 @@ public sealed class LayoutSettleTests
         protected override void ArrangeCore(in Rectangle finalRect) => action(finalRect);
     }
 
-    /// <summary>Hosts a child, and runs an action after it has measured it.</summary>
-    private sealed class MeasureActionHost : Visual
+    /// <summary>Hosts a child that it measures and arranges with the given functions.</summary>
+    private sealed class Host : Visual
     {
         private readonly Visual _child;
-        private readonly Action _measured;
+        private readonly Func<Visual, LayoutConstraints, Size> _measure;
+        private readonly Action<Visual, Rectangle>? _arrange;
 
-        public MeasureActionHost(Visual child, Action measured)
+        public Host(Visual child, Func<Visual, LayoutConstraints, Size> measure, Action<Visual, Rectangle>? arrange = null)
         {
             _child = child;
-            _measured = measured;
+            _measure = measure;
+            _arrange = arrange;
             AttachChild(child);
         }
+
+        public int MeasureCount { get; private set; }
 
         protected override int ChildrenCount => 1;
 
@@ -349,95 +625,13 @@ public sealed class LayoutSettleTests
 
         protected override SizeHints MeasureCore(in LayoutConstraints constraints)
         {
-            var hints = _child.Measure(constraints);
-            using (BindingManager.Current.SuppressReadTracking())
-            {
-                _measured();
-            }
-
-            return hints;
+            MeasureCount++;
+            return SizeHints.Fixed(_measure(_child, constraints));
         }
-
-        protected override void ArrangeCore(in Rectangle finalRect) => _child.Arrange(finalRect);
-    }
-
-    /// <summary>Reads the size of a list, then measures a child.</summary>
-    private sealed class CountHost : Visual
-    {
-        private readonly BindableList<string> _items;
-        private readonly Visual _child;
-
-        public CountHost(BindableList<string> items, Visual child)
-        {
-            _items = items;
-            _child = child;
-            AttachChild(child);
-        }
-
-        public int MeasuredCount { get; private set; }
-
-        protected override int ChildrenCount => 1;
-
-        protected override Visual GetChild(int index) => _child;
-
-        protected override SizeHints MeasureCore(in LayoutConstraints constraints)
-        {
-            MeasuredCount = _items.Count;
-            return _child.Measure(constraints);
-        }
-    }
-
-    /// <summary>Asks its child for a width, runs an action, then measures the child under a narrower constraint for its height.</summary>
-    private sealed class WidthThenHeightHost : Visual
-    {
-        private readonly Visual _child;
-        private readonly Action _between;
-
-        public WidthThenHeightHost(Visual child, Action between)
-        {
-            _child = child;
-            _between = between;
-            AttachChild(child);
-        }
-
-        protected override int ChildrenCount => 1;
-
-        protected override Visual GetChild(int index) => _child;
-
-        protected override SizeHints MeasureCore(in LayoutConstraints constraints)
-        {
-            var width = _child.Measure(constraints).Natural.Width;
-            _between();
-            var height = _child.Measure(new LayoutConstraints(0, 20, 0, constraints.MaxHeight)).Natural.Height;
-            return SizeHints.Fixed(new Size(width, height));
-        }
-
-        protected override void ArrangeCore(in Rectangle finalRect) => _child.Arrange(finalRect);
-    }
-
-    /// <summary>Measures its child a second time when it is arranged.</summary>
-    private sealed class RemeasuringHost : Visual
-    {
-        private readonly Visual _child;
-        private readonly bool _sameConstraints;
-        private LayoutConstraints _measureConstraints;
-
-        public RemeasuringHost(Visual child, bool sameConstraints)
-        {
-            _child = child;
-            _sameConstraints = sameConstraints;
-            AttachChild(child);
-        }
-
-        protected override int ChildrenCount => 1;
-
-        protected override Visual GetChild(int index) => _child;
-
-        protected override SizeHints MeasureCore(in LayoutConstraints constraints) => _child.Measure(_measureConstraints = constraints);
 
         protected override void ArrangeCore(in Rectangle finalRect)
         {
-            _child.Measure(_sameConstraints ? _measureConstraints : new LayoutConstraints(0, finalRect.Width, 0, 10));
+            _arrange?.Invoke(_child, finalRect);
             _child.Arrange(finalRect);
         }
     }
@@ -465,6 +659,26 @@ public sealed class LayoutSettleTests
         protected override SizeHints MeasureCore(in LayoutConstraints constraints) => _child!.Measure(constraints);
 
         protected override void ArrangeCore(in Rectangle finalRect) => _child!.Arrange(finalRect);
+    }
+
+    /// <summary>Removes its text block and adds it again in PrepareChildren.</summary>
+    private sealed class RebuildingPanel : Panel
+    {
+        private readonly TextBlock _text = new("row");
+
+        protected override void PrepareChildren()
+        {
+            if (Children.Count > 0)
+            {
+                Children.Clear();
+            }
+
+            Children.Add(_text);
+        }
+
+        protected override SizeHints MeasureCore(in LayoutConstraints constraints) => _text.Measure(constraints);
+
+        protected override void ArrangeCore(in Rectangle finalRect) => _text.Arrange(finalRect);
     }
 
     /// <summary>Attaches its child the first time it is drawn.</summary>

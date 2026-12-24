@@ -50,7 +50,11 @@ A run missed a write when the write is newer than its stamp. A run that ended af
 not repeated.
 
 A run that changes a list, or calls `NotifyValueChanged` for a value, after it has read it is out-of-date from its start.
-A bindable property cannot get there: its setter throws when the running phase, or one that waits for it, has read the property.
+It is repeated until it settles, except that Measure and Arrange are repeated only once per layout for a list: a control that
+fills a list each time it is arranged would never settle.
+
+A bindable property cannot get there: its setter throws when the running phase, or one that waits for it, has read the property
+or a value bound to it. A write that throws changes nothing.
 
 ### Layout passes
 
@@ -61,6 +65,7 @@ A layout runs Measure, then Arrange, on the whole tree. Visuals that missed noth
 3. A size that a parent used and that changed later in the same pass counts as missed too, and so does a change of the tree
    made by another visual.
 4. After 8 passes the layout is drawn as it is. It is tried once more in the next frame, then waits for the next change.
+   Drawing runs no dynamic update and no `PrepareChildren()`, so a layout that does not settle cannot keep the app busy.
 
 This is why a value written in Arrange and read by Measure reaches the screen in the same frame. It costs a pass, so prefer
 values that flow from Measure to Arrange to Render. For a change that is not the write of a bindable property, use a
