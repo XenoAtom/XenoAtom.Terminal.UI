@@ -36,6 +36,12 @@ public sealed partial class State<T> : Threading.DispatcherObject
     public partial T Value { get; set; }
 
     /// <summary>
+    /// Gets the current value without making the running phase of a visual depend on it. See <see cref="Binding{T}.Peek"/>.
+    /// </summary>
+    /// <returns>The current value.</returns>
+    public T Peek() => ((Binding<T>)this).Peek();
+
+    /// <summary>
     /// Defines an implicit conversion from a State&lt;T> instance to its underlying value of type T.
     /// </summary>
     /// <remarks>This operator enables seamless use of State&lt;T> objects in contexts where a value of type T is

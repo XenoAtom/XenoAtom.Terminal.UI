@@ -199,6 +199,7 @@ public sealed partial class TerminalUiGenerator : IIncrementalGenerator
         bool IncludeInBindings,
         bool IsParentVisual,
         bool NoVisualAttach,
+        bool AllowReadThenWrite,
         bool IsVisualChildProperty,
         bool GenerateImplementation,
         string PropertyModifiers,
@@ -312,7 +313,8 @@ public sealed partial class TerminalUiGenerator : IIncrementalGenerator
             }
 
             var containingTypeDisplayName = containingType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
-            var noVisualAttach = GetNoVisualAttach(context.SemanticModel.Compilation, propertySymbol);
+            var noVisualAttach = GetBindableOption(context.SemanticModel.Compilation, propertySymbol, "NoVisualAttach");
+            var allowReadThenWrite = GetBindableOption(context.SemanticModel.Compilation, propertySymbol, "AllowReadThenWrite");
             var isVisualChildProperty = !noVisualAttach && ComputeIsVisualChildProperty(context.SemanticModel.Compilation, containingType, propertySymbol.Type);
             var isVisual = InheritsFromVisual(context.SemanticModel.Compilation, containingType);
 
@@ -354,6 +356,7 @@ public sealed partial class TerminalUiGenerator : IIncrementalGenerator
                 IncludeInBindings: includeInBindings,
                 IsParentVisual: isVisual,
                 NoVisualAttach: noVisualAttach,
+                AllowReadThenWrite: allowReadThenWrite,
                 IsVisualChildProperty: isVisualChildProperty,
                 GenerateImplementation: generateImplementation,
                 PropertyModifiers: modifiers,
@@ -437,7 +440,7 @@ public sealed partial class TerminalUiGenerator : IIncrementalGenerator
             return IsOrInheritsFrom(containingType, visualType) && IsOrInheritsFrom(propertyType, visualType);
         }
 
-        private static bool GetNoVisualAttach(Compilation compilation, IPropertySymbol propertySymbol)
+        private static bool GetBindableOption(Compilation compilation, IPropertySymbol propertySymbol, string name)
         {
             var bindableAttribute = compilation.GetTypeByMetadataName("XenoAtom.Terminal.UI.BindableAttribute");
             if (bindableAttribute is null)
@@ -454,7 +457,7 @@ public sealed partial class TerminalUiGenerator : IIncrementalGenerator
 
                 foreach (var named in attribute.NamedArguments)
                 {
-                    if (!string.Equals(named.Key, "NoVisualAttach", StringComparison.Ordinal))
+                    if (!string.Equals(named.Key, name, StringComparison.Ordinal))
                     {
                         continue;
                     }
@@ -1400,7 +1403,8 @@ public sealed partial class TerminalUiGenerator : IIncrementalGenerator
                 sb.Append(baseIndent).AppendLine("{");
                 sb.Append(baseIndent).Append("    public static ").Append(p.AccessorClassName).Append(" Instance { get; } = new ").Append(p.AccessorClassName).AppendLine("();");
                 sb.AppendLine();
-                sb.Append(baseIndent).Append("    private ").Append(p.AccessorClassName).Append("() : base(nameof(").Append(p.PropertyName).AppendLine("), StaticGetter, StaticSetter) { }");
+                sb.Append(baseIndent).Append("    private ").Append(p.AccessorClassName).Append("() : base(nameof(").Append(p.PropertyName).Append("), StaticGetter, StaticSetter) { ")
+                    .Append(p.AllowReadThenWrite ? "AllowReadThenWrite = true; " : string.Empty).AppendLine("}");
                 sb.AppendLine();
                 sb.Append(baseIndent).Append("    private static ").Append(p.PropertyTypeFullyQualified).Append(" StaticGetter(object instance) => ((")
                     .Append(containingType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)).Append(")instance).").Append(p.PropertyName).AppendLine(";");

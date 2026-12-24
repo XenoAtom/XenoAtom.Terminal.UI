@@ -87,7 +87,7 @@ Key rules:
 - `Natural` size in `SizeHints` must be **finite**. Never return infinity as "desired size".
 - "Stretch" is a parent responsibility during arrange (flex/allocation), not something a leaf expresses by returning max constraints in measure.
 - For scrollable content, distinguish **extent** vs **viewport** (see ScrollViewer spec/implementation).
-- Do not write a clamped public bindable back from `PrepareChildren`, `MeasureCore`, `ArrangeCore`, or `RenderOverride`; compute a safe local value and use that instead.
+- Do not write a clamped public bindable back from `PrepareChildren`, `MeasureCore`, `ArrangeCore`, or `RenderOverride`; compute a safe local value and use that instead. A value that only the layout can correct, such as a scroll offset, is [the exception](binding.md#a-property-that-a-run-corrects).
 
 ### Alignment defaults
 - Terminal UI defaults are generally `Align.Start` for both axes unless a specific control requires stretch semantics.

@@ -233,6 +233,38 @@ public sealed class TerminalUiGeneratorTests
         Assert.IsTrue(generatedSources.Any(s => s.Contains("obj.Count = count();", StringComparison.Ordinal) && s.Contains("RowModel", StringComparison.Ordinal)), "Expected non-visual Func<T> overloads to evaluate once.");
     }
 
+    [TestMethod]
+    public void Generates_Accessor_That_Allows_Read_Then_Write()
+    {
+        const string source = """
+                              using XenoAtom.Terminal.UI;
+
+                              namespace Demo;
+
+                              public partial class MyControl : Visual
+                              {
+                                  [Bindable(AllowReadThenWrite = true)]
+                                  public partial int Offset { get; set; }
+
+                                  [Bindable]
+                                  public partial int Count { get; set; }
+                              }
+                              """;
+
+        var parseOptions = CSharpParseOptions.Default.WithLanguageVersion(LanguageVersion.Preview);
+        GeneratorDriver driver = CSharpGeneratorDriver.Create([new TerminalUiGenerator().AsSourceGenerator()], parseOptions: parseOptions);
+        driver.RunGeneratorsAndUpdateCompilation(CreateCompilation(source, parseOptions), out var outputCompilation, out _);
+
+        using var assembly = new MemoryStream();
+        var result = outputCompilation.Emit(assembly);
+        Assert.IsTrue(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        var accessors = System.Reflection.Assembly.Load(assembly.ToArray()).GetType("Demo.MyControl+Accessor", throwOnError: true)!;
+        Assert.IsTrue(GetAccessor("Offset").AllowReadThenWrite);
+        Assert.IsFalse(GetAccessor("Count").AllowReadThenWrite);
+
+        BindingAccessor GetAccessor(string name) => (BindingAccessor)accessors.GetProperty(name)!.GetValue(null)!;
+    }
+
     private static CSharpCompilation CreateCompilation(string source, CSharpParseOptions parseOptions)
     {
         var syntaxTree = CSharpSyntaxTree.ParseText(source, parseOptions);

@@ -50,6 +50,62 @@ public sealed class BindingManagerTrackingTests
     }
 
     [TestMethod]
+    public void ReadThenWrite_OfAPropertyThatAllowsIt_NeedsAnotherRead()
+    {
+        var manager = BindingManager.Current;
+        var (value, other) = (new CorrectedValue(), new CorrectedValue());
+        using var outer = manager.StartTracking("outer");
+        _ = value.Value;
+        var beforeWrite = manager.Clock;
+        using (var inner = manager.StartTracking("inner"))
+        {
+            _ = value.Value;
+            _ = other.Value;
+
+            value.Value = 1;
+            Assert.AreEqual(beforeWrite, manager.GetRunStamp());
+            _ = other.Value;
+            Assert.AreEqual(beforeWrite, manager.GetRunStamp());
+
+            Assert.AreEqual(1, value.Value);
+            Assert.AreEqual(manager.Clock, manager.GetRunStamp());
+            Assert.Contains(new Binding(value, CorrectedValue.Accessor), inner.Reads);
+        }
+
+        // The outer run still goes by the old value.
+        Assert.AreEqual(beforeWrite, manager.GetRunStamp());
+        _ = value.Value;
+        Assert.AreEqual(manager.Clock, manager.GetRunStamp());
+    }
+
+    [TestMethod]
+    public void WriteThenRead_OfAPropertyThatAllowsReadThenWrite_IsADependency()
+    {
+        var value = new CorrectedValue();
+        using var session = BindingManager.Current.StartTracking();
+
+        value.Value = 1;
+        _ = value.Value;
+
+        Assert.Contains(new Binding(value, CorrectedValue.Accessor), session.Reads);
+    }
+
+    [TestMethod]
+    public void Peek_IsNoDependency()
+    {
+        var state = new State<int>(1);
+        var target = new TextBlock("text");
+        using var session = BindingManager.Current.StartTracking();
+
+        Assert.AreEqual(1, state.Peek());
+        Assert.AreEqual("text", ((TextBlock.IBindings)target).Text.Peek());
+
+        Assert.IsEmpty(session.Reads);
+        state.Value = 2;
+        Assert.AreEqual(2, state.Peek());
+    }
+
+    [TestMethod]
     public void RefusedWrite_CanBeRepeatedAfterTheRun()
     {
         var source = new State<string?>("before");
@@ -198,6 +254,25 @@ public sealed class BindingManagerTrackingTests
     }
 
     /// <summary>A source that keeps its value itself.</summary>
+    private sealed class CorrectedValue
+    {
+        public static readonly BindingAccessor<int> Accessor = new(
+            nameof(Value),
+            static owner => ((CorrectedValue)owner).Value,
+            static (owner, value) => ((CorrectedValue)owner).Value = value)
+        {
+            AllowReadThenWrite = true,
+        };
+
+        private int _value;
+
+        public int Value
+        {
+            get => BindingManager.Current.GetValue(this, ref _value, Accessor);
+            set => BindingManager.Current.SetValue(this, ref _value, value, Accessor);
+        }
+    }
+
     private sealed class NotifyingSource
     {
         public static readonly BindingAccessor<string?> Accessor = new("Value", static source => ((NotifyingSource)source)._value, setter: null);

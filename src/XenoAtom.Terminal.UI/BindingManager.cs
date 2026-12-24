@@ -459,7 +459,8 @@ public sealed class BindingManager
             return;
         }
 
-        (owner as Threading.DispatcherObject)?.AddOutsideReader();
+        // An element that has no thread of its own, such as a scroll model, belongs to that of its container.
+        (owner as Threading.DispatcherObject ?? (owner as ITrackedElement)?.Container as Threading.DispatcherObject)?.AddOutsideReader();
     }
 
     /// <summary>
@@ -804,6 +805,10 @@ public sealed class BindingManager
             {
                 (_unattachedReads ??= new(BindingReferenceComparer.Instance)).Add(binding);
             }
+            else if (accessor.AllowReadThenWrite)
+            {
+                _missedWrites?.Remove(binding);
+            }
 
             return true;
         }
@@ -849,8 +854,20 @@ public sealed class BindingManager
         public void RegisterRead(object owner, BindingAccessor accessor)
         {
             var binding = new Binding(owner, accessor);
-            // If we are writing the same binding, we don't track the read to avoid cycles
-            if (!_writes.Contains(binding) && !_reads.Add(binding) && _unattachedReads is { Count: > 0 })
+            // A value that this scope has written is its own, unless the property says that a run may correct it: then the run
+            // depends on it like on any other value.
+            if ((!accessor.AllowReadThenWrite && _writes.Contains(binding)) || _reads.Add(binding))
+            {
+                return;
+            }
+
+            if (accessor.AllowReadThenWrite)
+            {
+                // This scope goes on with the value that it, or an inner scope, has written.
+                _missedWrites?.Remove(binding);
+            }
+
+            if (_unattachedReads is { Count: > 0 })
             {
                 // Read before and after it was attached: this scope depends on it as on any attached element.
                 _unattachedReads.Remove(binding);
@@ -860,9 +877,16 @@ public sealed class BindingManager
         /// <summary>
         /// Checks that this scope may write a value.
         /// </summary>
-        /// <exception cref="InvalidOperationException">This scope or an outer one has read the value.</exception>
+        /// <exception cref="InvalidOperationException">
+        /// This scope or an outer one has read the value, and the property does not allow that.
+        /// </exception>
         public void VerifyWrite(Binding binding)
         {
+            if (binding.Accessor.AllowReadThenWrite)
+            {
+                return;
+            }
+
             for (var context = this; context is not null; context = context.Next)
             {
                 if (!context._reads.Contains(binding))

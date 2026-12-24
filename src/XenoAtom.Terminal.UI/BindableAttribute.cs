@@ -27,4 +27,19 @@ public sealed class BindableAttribute : Attribute
     /// </para>
     /// </remarks>
     public bool NoVisualAttach { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether a tracked run, such as an arrange, may write the property after it has read it.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// By default such a write throws, because what the run has computed from the old value would be out of date.
+    /// </para>
+    /// <para>
+    /// Set <see cref="AllowReadThenWrite"/> to <see langword="true"/> for a value that a run corrects and then uses, such as an offset
+    /// that has to stay within the size of a content. The run reads the property again after the write and goes on with the new
+    /// value. A run that does not read it again is repeated, and so is an outer one that has read the old value.
+    /// </para>
+    /// </remarks>
+    public bool AllowReadThenWrite { get; set; }
 }

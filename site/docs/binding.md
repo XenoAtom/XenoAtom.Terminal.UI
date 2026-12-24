@@ -258,57 +258,63 @@ Read-only does not imply pull-on-read behavior.
 
 Some controls (TextBox/TextArea) can bind their value to a `State<string>` by providing a document wrapper that reads/writes the bound value.
 
-## The “read then write” rule (and how to work with it)
+## The “read then write” rule
 
-To prevent accidental dependency loops, the binding system disallows **reading** and then **writing** the same bindable
-property within a single tracking context (e.g. within one `Arrange` pass).
-
-If you hit an exception like:
+A tracked run, such as one `Arrange` of a control, cannot **read** a bindable property and then **write** it: what the run has
+computed from the old value would be wrong. The setter throws, and nothing is changed:
 
 > Cannot read and then write `SomeControl.SomeProperty` within a same tracking context
 
-it usually means a method both:
+Writing first and reading after is fine. What to do instead depends on why the run writes the value:
 
-- read a bindable property (to react to it), then
-- wrote to that same bindable property (to “fix up” state) in the same pass.
+| The run writes the value to | Do this |
+|---|---|
+| use a safe value, such as a clamped index | compute it in a local variable and leave the property as it is |
+| pass a result to a later phase, such as a width from `Measure` to `Arrange` | write an internal bindable property, and read it in the later phase only |
+| publish a result or tell listeners | do it in `BindingManager.Current.RunAfterTracking(...)` |
+| correct the value and go on with the corrected one | allow it for this property, as below |
 
-### Workaround pattern: split read/write across phases
+The order of the phases does not limit where a value may be written. When `Arrange` writes a value that `Measure` has read, the layout
+runs again before the frame is drawn (see [Layout passes](specs/binding_dirty_model_specs.md#layout-passes)).
 
-The most common pattern is to mirror external state into an *internal bindable version* in `PrepareChildren`,
-then read that mirrored value in `Arrange` / `Render`.
+### A property that a run corrects
 
-Example (scrollable controls):
+A few values cannot be right before the layout is known, such as a scroll offset that has to stay within the size of a content.
+Declare such a property with `AllowReadThenWrite`:
 
 ```csharp
-[Bindable] private partial int ScrollVersion { get; set; }
-
-protected override void PrepareChildren()
-{
-    // Write in PrepareChildren…
-    ScrollVersion = Scroll.Version;
-}
+[Bindable(AllowReadThenWrite = true)]
+public partial int FirstRow { get; set; }
 
 protected override void ArrangeCore(in Rectangle rect)
 {
-    // …read in ArrangeCore (different tracking context).
-    _ = ScrollVersion;
+    FirstRow = Math.Clamp(FirstRow, 0, Math.Max(0, Rows.Count - rect.Height));
 
-    // Now it is safe to update the scroll model without creating a read/write loop.
-    Scroll.SetViewport(rect.Width, rect.Height);
+    // Read the property again: this run goes on with the corrected value.
+    var firstRow = FirstRow;
+    // …
 }
 ```
 
-This pattern is also useful for “measured values” that are computed in `Measure` but consumed in `Arrange`.
+A run that does not read the property again after the write is repeated, and so is any other run that has used the old value.
 
 > [!IMPORTANT]
-> Avoid clamping or “fixing up” a public bindable value from `PrepareChildren`, `Measure`, `Arrange`, or `Render`.
-> Read the public value, compute a safe local/clamped value, and use that local value for layout/rendering instead.
-> If you must publish the derived result or notify listeners, schedule that work with `RunAfterTracking(...)` so it
-> happens after the tracking context completes.
+> The correction has to be stable: when the run is repeated with the corrected value, it must not change it again. A layout that
+> does not settle is drawn as it is after a few passes.
 
-> [!TIP]
-> If you need a derived/computed value for layout, prefer an internal bindable property like `MeasuredContentWidth`
-> and make the dependency explicit (`_ = MeasuredContentWidth;`) in the pass that consumes it.
+The offsets of `ScrollModel` and `ScrollViewer` work this way. See [Scrolling](scrolling.md).
+
+### Reading without a dependency
+
+`Peek()` on a `State<T>` or a `Binding<T>` returns the current value without making the run depend on it. It is meant for commands that
+compute the next value from the current one:
+
+```csharp
+// An update that calls this does not run again because of the offset it has just changed.
+viewer.VerticalOffset = viewer.Bind.VerticalOffset.Peek() + 1;
+```
+
+A run that shows the value has to read the property, otherwise it is not updated when the value changes.
 
 ## Custom controls (user code)
 
@@ -316,7 +322,8 @@ When building your own control:
 
 1. Use `[Bindable]` for any state that affects layout or rendering.
 2. Avoid mutating bindable properties during `Render`.
-3. If you must derive state during layout, prefer the “split read/write” pattern above.
+3. Let values flow from `PrepareChildren` to `Measure`, `Arrange` and `Render`. A value written in a later phase than the one that reads
+   it costs another layout pass.
 
 See also:
 

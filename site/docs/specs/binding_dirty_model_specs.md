@@ -53,8 +53,9 @@ A run that changes a list, or calls `NotifyValueChanged` for a value, after it h
 It is repeated until it settles, except that Measure and Arrange are repeated only once per layout for a list: a control that
 fills a list each time it is arranged would never settle.
 
-A bindable property cannot get there: its setter throws when the running phase, or one that waits for it, has read the property
-or a value bound to it. A write that throws changes nothing.
+A bindable property cannot get there by default: its setter throws when the running phase, or one that waits for it, has read the
+property or a value bound to it. A write that throws changes nothing. A property declared with
+`[Bindable(AllowReadThenWrite = true)]` can: a run that has read it before the write is out-of-date, until it reads it again.
 
 ### Layout passes
 

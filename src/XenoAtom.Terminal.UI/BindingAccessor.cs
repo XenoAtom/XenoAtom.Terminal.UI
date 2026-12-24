@@ -29,6 +29,12 @@ public abstract class BindingAccessor
     public abstract bool IsReadOnly { get; }
 
     /// <summary>
+    /// Gets a value indicating whether a tracked run may write the property after it has read it.
+    /// See <see cref="BindableAttribute.AllowReadThenWrite"/>.
+    /// </summary>
+    public bool AllowReadThenWrite { get; init; }
+
+    /// <summary>
     /// Gets the property value from the specified instance.
     /// </summary>
     /// <param name="instance">The property owner.</param>

@@ -243,10 +243,9 @@ predictably.
 
 ### “Cannot read then write within the same tracking context”
 
-Layout participates in binding tracking. If you compute and also “fix up” a bindable during `Measure`/`Arrange`,
-you may hit the binding loop guard.
+`Measure` and `Arrange` are tracked: neither can read a bindable property and then write it.
 
-See [Binding & State](binding.md) for the recommended “split read/write across phases” pattern.
+See [Binding & State](binding.md#the-read-then-write-rule) for what to do instead.
 
 ## Related
 
