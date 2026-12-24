@@ -1,0 +1,111 @@
+---
+title: Dependency stamps and a layout that settles
+status: in-progress
+created: 2026-12-24
+summary: Number every write and every phase run, rerun only what missed a write, then remove the workarounds that made up for it by hand.
+---
+
+# Dependency stamps and a layout that settles
+
+## Goal
+
+Implement the full prototype of the analysis on `main`: all nine bugs fixed, the previous workarounds removed, the public API kept.
+
+- Analysis: `tmp/auto-dependency-properties-analysis.md` (not in git). The numbers of the bugs below are those of its section 2.
+- Prototype: `/private/tmp/xeno-lab/proto`, lab code to be rewritten in the style of the repository.
+- One reviewer session for every phase: `01a2a826-6314-79af-ba84-f75e38b24447` (`codex:gpt-6.3-astra@xhigh`).
+
+## The rule
+
+- `BindingManager` counts the notified writes. A visual keeps, per phase, the count at the end of its last run.
+- A run is out of date when something it read was written after it ended. Only such a run is repeated.
+- A layout repeats Measure and Arrange until no run is out of date, at most 8 times.
+
+## Bugs
+
+| # | Bug | Phase |
+|---|---|---|
+| 1 | Scroll step of a `ScrollViewer` with plain content not shown | 2 |
+| 2 | Text that reads a control attached later never updates | 3 |
+| 3 | Value written late in a frame leaves a wrong size | 2 |
+| 4 | Replaced slot of `Header`, `Footer`, `StatusBar` not shown | 1 |
+| 5 | `textBlock.Text(() => …)` at runtime not shown | 1 |
+| 6 | Second `DataGrid` on a filtered view keeps its old extent | 4 |
+| 7 | Bound values lose sync under suppression or before attachment | 3 |
+| 8 | `DocumentFlow` with wrapped text never settles | 2 |
+| 9 | Draggable `Popup` shrinks while it is dragged | 1 |
+
+## Phases
+
+Every phase: failing tests first, implementation, docs, Release build and full test run, own review of the diff, commit, then the review by the reviewer session. Findings are addressed before the next phase.
+
+### Phase 0: safety net
+
+- [x] Test helper that settles an app, reads its screen and forces a full layout (`LayoutTestApp`)
+- [x] Tests for the read-then-write exception and the nested dependency loop (`BindingManagerTrackingTests`)
+- [ ] Review
+
+### Phase 1: changes of the tree request a layout
+
+- [ ] Bugs 4 and 5: `AttachChild`, `DetachChild`, computed properties and `RegisterDynamicUpdate` request a layout outside a pass
+- [ ] Bug 9: `Popup` keeps the content size that its Measure found
+- [ ] Test: every control arranged twice gives the same bounds
+- [ ] Review
+
+### Phase 2: stamps and the layout loop
+
+- [ ] Clock in `BindingManager`, stamps in `Visual`
+- [ ] `TerminalApp` marks only the runs that missed a write, during and after a pass
+- [ ] Layout loop with a limit, one more frame when it did not settle
+- [ ] `LayoutTrigger`; `DocumentFlow` raises it once per width and extent (bug 8)
+- [ ] `RequestLayoutStabilization` removed
+- [ ] Bugs 1 and 3, a change shown in one frame
+- [ ] Test: random actions, also overlapping ones, give the screen of a full layout
+- [ ] Review
+
+### Phase 3: nothing lost
+
+- [ ] Bug 7: bound values always follow their source
+- [ ] Bug 2: a run depends on unattached elements that existed before it, not on what it created
+- [ ] Test: a `ComputedVisual` factory still builds once
+- [ ] Review
+
+### Phase 4: direct scroll model
+
+- [ ] `[Bindable(AllowReadThenWrite = true)]` in the attribute and the source generator
+- [ ] `ScrollModel` tracks offset, viewport and extent
+- [ ] Mirrors removed: `ScrollVersion` in 7 controls, `…FromPrepare` in `ScrollViewer`, `ActiveEditorScrollVersion`
+- [ ] Bug 6: `SetFilters` without `SuppressWriteTracking`
+- [ ] Review
+
+### Phase 5: primitives instead of version counters
+
+- [ ] `Peek()` on `Binding<T>` and `State<T>`
+- [ ] Version counters replaced: `InteractionVersion` in 4 text controls, `ColumnWidthVersion` and `RowHeightsVersion` in `DataGridControl`
+- [ ] Discarded reads `_ = X;` removed where the value is read anyway
+- [ ] `binding.md`: the workaround section describes the new rules; specs of the controls updated
+- [ ] Review
+
+### Phase 6: diagnostics
+
+- [ ] Debug overlay: layout passes, and the property and reader that keep a layout from settling
+- [ ] Exception text names the phase and the visual
+- [ ] Analyzer: backing field read, or `x++` on a bindable, in layout code
+- [ ] Review
+
+### Phase 7: final verification
+
+- [ ] Release build and full tests, `lunet build`
+- [ ] Screenshots exported and inspected (`codeeditor.png` expected to change)
+- [ ] All demo pages arranged twice and laid out from scratch
+- [ ] Timings compared with `97e9499`
+- [ ] Tasks `c32r` and `mswb` completed
+
+## Decisions
+
+- The small fix of the analysis is not a step of its own: its follow-up layout would be replaced by phase 2.
+- `LayoutTrigger` comes in phase 2 and the opt-in attribute in phase 4, where they are first needed, instead of phase 5.
+- The default exception stays. A property opts in one by one.
+
+## Review log
+
