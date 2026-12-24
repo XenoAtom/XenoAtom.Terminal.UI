@@ -496,8 +496,34 @@ public abstract partial class TextEditorBase : Visual, ICursorProvider, IScrolla
     internal void RefreshVisibleRows()
     {
         var rows = _core.GetVisibleRows(BuildEditorOptions());
+
+        // Arrange refreshes the rows, reads them and refreshes them again: only a real change may count as a write.
+        if (HasVisibleRows(rows))
+        {
+            return;
+        }
+
         _visibleRows.Clear();
         _visibleRows.AddRange(rows);
+    }
+
+    private bool HasVisibleRows(IReadOnlyList<TextEditorVisibleRowInfo> rows)
+    {
+        using var _ = BindingManager.Current.SuppressReadTracking();
+        if (_visibleRows.Count != rows.Count)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < rows.Count; i++)
+        {
+            if (_visibleRows[i] != rows[i])
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>

@@ -92,11 +92,14 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
     private long _nextAnimationTick = long.MaxValue;
     private long _nextActiveUpdateTick = long.MaxValue;
 
-    private readonly HashSet<Binding> _pendingBindingWrites = new(BindingReferenceComparer.Instance);
+    // The bindings written since they were last applied, with BindingManager.Clock after their last write.
+    private readonly Dictionary<Binding, long> _pendingBindingWrites = new(BindingReferenceComparer.Instance);
 
     private bool _pendingRenderHasLayoutImpact;
-    private bool _layoutStabilizationRequested;
     private bool _isInLayoutPass;
+    private bool _comparedMeasuresAcrossConstraints;
+    private int _unsettledLayouts;
+    private readonly Dictionary<Visual, MeasureResult?> _measuresBeforeChange = new(ReferenceEqualityComparer.Instance);
     private bool _pendingRenderDirtyRectValid;
     private Rectangle _pendingRenderDirtyRect;
     private bool _forceNextFullRepaint;
@@ -128,6 +131,15 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
         Render = 4,
         GraphicsRender = 5,
     }
+
+    private enum LayoutImpact
+    {
+        None = 0,
+        Arrange = 1,
+        Measure = 2,
+    }
+
+    private readonly record struct MeasureResult(LayoutConstraints Constraints, SizeHints Hints, bool IsInterrupted = false);
 
     private enum SceneRenderMode
     {
@@ -168,6 +180,21 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
     /// Gets the buffer holding the last rendered frame, or <see langword="null"/> before the first frame.
     /// </summary>
     internal CellBuffer? LastRenderBuffer => _renderBuffer;
+
+    /// <summary>
+    /// Gets a number that changes with every layout.
+    /// </summary>
+    internal int LayoutIndex { get; private set; }
+
+    /// <summary>
+    /// Gets a number that changes with every pass of a layout.
+    /// </summary>
+    internal int LayoutPass { get; private set; }
+
+    /// <summary>
+    /// Gets the number of passes that the last layout needed.
+    /// </summary>
+    internal int LastLayoutPassCount { get; private set; }
 
     /// <summary>
     /// Gets or sets a value indicating whether frame diagnostics are collected while the built-in debug overlay is hidden.
@@ -1313,25 +1340,35 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
     }
 
     /// <summary>
-    /// Requests a layout for a change that is not the write of a bindable property, such as an attached child.
+    /// Requests a layout for a change of a visual that is not the write of a bindable property, such as an attached child.
     /// </summary>
-    internal void RequestLayout()
+    /// <remarks>
+    /// Called before the visual is marked, so that a size that the running pass has already used is still known.
+    /// </remarks>
+    internal void RequestLayout(Visual visual)
     {
-        // A layout pass measures and arranges the children that it attaches.
-        if (_isInLayoutPass)
+        if (!_isInLayoutPass)
         {
+            _pendingRenderHasLayoutImpact = true;
+            RequestRender();
             return;
         }
 
-        _pendingRenderHasLayoutImpact = true;
-        RequestRender();
-    }
+        var bindingManager = BindingManager.Current;
+        if (bindingManager.IsRunning(visual, DependencyKind.Measure) || bindingManager.IsRunning(visual, DependencyKind.Arrange))
+        {
+            // It changes its own children, and lays them out itself.
+            return;
+        }
 
-    internal void RequestLayoutStabilization()
-    {
-        _layoutStabilizationRequested = true;
-        _pendingRenderHasLayoutImpact = true;
-        RequestRender();
+        if (bindingManager.IsRunningOrWaiting(visual, DependencyKind.Measure))
+        {
+            // One of its descendants changes it while it is measured: it may already be past the change.
+            _measuresBeforeChange[visual] = new MeasureResult(default, default, IsInterrupted: true);
+            return;
+        }
+
+        KeepMeasureBeforeChange(visual);
     }
 
     /// <summary>
@@ -1887,7 +1924,141 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
             }
         }
 
-        _pendingBindingWrites.Add(binding);
+        var stamp = BindingManager.Current.Clock;
+        _pendingBindingWrites[binding] = stamp;
+        if (_isInLayoutPass)
+        {
+            MarkReadersDuringPass(binding, stamp);
+        }
+    }
+
+    /// <summary>
+    /// Clears the caches of the readers of a value written during a layout pass, so that those that the pass has yet to reach
+    /// run with the new value.
+    /// </summary>
+    private void MarkReadersDuringPass(Binding binding, long stamp)
+    {
+        if (_dynamicUpdateIndex.TryGetVisuals(binding, out var visuals))
+        {
+            foreach (var visual in visuals)
+            {
+                if (visual.HasMissedWrite(DependencyKind.DynamicUpdate, stamp))
+                {
+                    KeepMeasureBeforeChange(visual);
+                    visual.MarkDynamicUpdateDirtyLocal();
+                }
+            }
+        }
+
+        if (_prepareChildrenIndex.TryGetVisuals(binding, out visuals))
+        {
+            foreach (var visual in visuals)
+            {
+                if (visual.HasMissedWrite(DependencyKind.PrepareChildren, stamp))
+                {
+                    KeepMeasureBeforeChange(visual);
+                    visual.MarkPrepareChildrenDirtyLocal();
+                }
+            }
+        }
+
+        if (_measureIndex.TryGetVisuals(binding, out visuals))
+        {
+            foreach (var visual in visuals)
+            {
+                if (visual.HasMissedWrite(DependencyKind.Measure, stamp))
+                {
+                    KeepMeasureBeforeChange(visual);
+                    visual.MarkMeasureDirtyLocal();
+                }
+            }
+        }
+
+        if (_arrangeIndex.TryGetVisuals(binding, out visuals))
+        {
+            foreach (var visual in visuals)
+            {
+                if (visual.HasMissedWrite(DependencyKind.Arrange, stamp))
+                {
+                    visual.MarkArrangeDirtyLocal();
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Keeps the result of a Measure that a change makes out of date, when this pass has already used it.
+    /// </summary>
+    private void KeepMeasureBeforeChange(Visual visual)
+    {
+        MeasureResult? result = visual.MeasureUsedInPass == LayoutPass && !visual.IsMeasureDirty
+            ? new MeasureResult(visual.LastMeasureConstraints, visual.MeasureHints)
+            : null;
+        _measuresBeforeChange.TryAdd(visual, result);
+    }
+
+    /// <summary>
+    /// Marks the visuals whose parent has used a size that a later change in the same pass made out of date.
+    /// </summary>
+    /// <remarks>
+    /// The stamp of a visual tells about its last run only. A parent can measure a child in Measure and once more in Arrange:
+    /// the child is then up to date, but the size of the parent is not.
+    /// </remarks>
+    /// <returns><see langword="true"/> when a visual was marked.</returns>
+    private bool MarkOutdatedMeasures()
+    {
+        if (_measuresBeforeChange.Count == 0)
+        {
+            return false;
+        }
+
+        var marked = false;
+        foreach (var (visual, before) in _measuresBeforeChange)
+        {
+            if (!ReferenceEquals(visual.App, this) || !IsOutdated(visual, before))
+            {
+                continue;
+            }
+
+            visual.MarkMeasureDirty();
+            marked = true;
+        }
+
+        _measuresBeforeChange.Clear();
+        return marked;
+
+        bool IsOutdated(Visual visual, MeasureResult? before)
+        {
+            if (visual.IsMeasureDirty)
+            {
+                return true;
+            }
+
+            if (before is not { } result)
+            {
+                return false;
+            }
+
+            if (result.IsInterrupted)
+            {
+                return true;
+            }
+
+            if (visual.LastMeasureConstraints.Equals(result.Constraints))
+            {
+                return !visual.MeasureHints.Equals(result.Hints);
+            }
+
+            // Sizes under different constraints tell nothing. Measure once more to be sure, but only once per layout: a visual
+            // that is always measured with two constraints would never settle.
+            if (_comparedMeasuresAcrossConstraints)
+            {
+                return false;
+            }
+
+            _comparedMeasuresAcrossConstraints = true;
+            return true;
+        }
     }
 
     internal void UpdateBindingReadsForVisual(Visual visual, DependencyKind kind, IReadOnlyCollection<Binding> reads)
@@ -1938,62 +2109,89 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
             return;
         }
 
-        var metrics = _debugOverlayMetrics;
+        _pendingRenderHasLayoutImpact |= ApplyBindingWrites() != LayoutImpact.None;
+        _renderRequested = true;
+    }
 
-        foreach (var binding in _pendingBindingWrites)
+    /// <summary>
+    /// Marks the visuals that a write makes out of date: those whose last run ended before the write.
+    /// </summary>
+    /// <returns>The first layout phase that has to run again.</returns>
+    private LayoutImpact ApplyBindingWrites()
+    {
+        var impact = LayoutImpact.None;
+        foreach (var (binding, stamp) in _pendingBindingWrites)
         {
-            if (_dynamicUpdateIndex.TryGetVisuals(binding, out var initVisuals))
+            if (_dynamicUpdateIndex.TryGetVisuals(binding, out var visuals))
             {
-                foreach (var v in initVisuals)
+                foreach (var visual in visuals)
                 {
-                    v.MarkDynamicUpdateDirty();
-                    _pendingRenderHasLayoutImpact = true;
+                    if (visual.HasMissedWrite(DependencyKind.DynamicUpdate, stamp))
+                    {
+                        visual.MarkDynamicUpdateDirty();
+                        impact = LayoutImpact.Measure;
+                    }
                 }
             }
 
-            if (_prepareChildrenIndex.TryGetVisuals(binding, out var prepareVisuals))
+            if (_prepareChildrenIndex.TryGetVisuals(binding, out visuals))
             {
-                foreach (var v in prepareVisuals)
+                foreach (var visual in visuals)
                 {
-                    v.MarkPrepareChildrenDirty();
-                    _pendingRenderHasLayoutImpact = true;
+                    if (visual.HasMissedWrite(DependencyKind.PrepareChildren, stamp))
+                    {
+                        visual.MarkPrepareChildrenDirty();
+                        impact = LayoutImpact.Measure;
+                    }
                 }
             }
 
-            if (_measureIndex.TryGetVisuals(binding, out var measureVisuals))
+            if (_measureIndex.TryGetVisuals(binding, out visuals))
             {
-                foreach (var v in measureVisuals)
+                foreach (var visual in visuals)
                 {
-                    v.MarkMeasureDirty();
-                    _pendingRenderHasLayoutImpact = true;
+                    if (visual.HasMissedWrite(DependencyKind.Measure, stamp))
+                    {
+                        visual.MarkMeasureDirty();
+                        impact = LayoutImpact.Measure;
+                    }
                 }
             }
 
-            if (_arrangeIndex.TryGetVisuals(binding, out var arrangeVisuals))
+            if (_arrangeIndex.TryGetVisuals(binding, out visuals))
             {
-                foreach (var v in arrangeVisuals)
+                foreach (var visual in visuals)
                 {
-                    v.MarkArrangeDirty();
-                    _pendingRenderHasLayoutImpact = true;
+                    if (visual.HasMissedWrite(DependencyKind.Arrange, stamp))
+                    {
+                        visual.MarkArrangeDirty();
+                        if (impact == LayoutImpact.None)
+                        {
+                            impact = LayoutImpact.Arrange;
+                        }
+                    }
                 }
             }
 
-            if (_renderIndex.TryGetVisuals(binding, out var renderVisuals))
+            if (_renderIndex.TryGetVisuals(binding, out visuals))
             {
-                foreach (var v in renderVisuals)
+                foreach (var visual in visuals)
                 {
-                    AddRenderDirtyRect(v);
+                    if (visual.HasMissedWrite(DependencyKind.Render, stamp))
+                    {
+                        AddRenderDirtyRect(visual);
+                    }
                 }
             }
 
-            if (_graphicsRenderIndex.TryGetVisuals(binding, out var graphicsVisuals))
+            if (_graphicsRenderIndex.TryGetVisuals(binding, out visuals))
             {
-                _graphicsDisplayListDirty |= graphicsVisuals.Count > 0;
+                _graphicsDisplayListDirty |= visuals.Count > 0;
             }
         }
 
         _pendingBindingWrites.Clear();
-        _renderRequested = true;
+        return impact;
     }
 
     private void AddRenderDirtyRect(Visual visual)
@@ -2022,60 +2220,60 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
         }
     }
 
+    /// <summary>
+    /// Measures and arranges the tree until no visual has missed a write.
+    /// </summary>
+    /// <remarks>
+    /// A write that a later phase reads needs nothing: that phase runs after it. A write that an earlier phase has read needs
+    /// another pass, in which the visuals that have not missed anything answer from their cache.
+    /// </remarks>
     private void RunRootLayoutPasses(
         in LayoutConstraints constraints,
         int arrangeWidth,
         int arrangeHeight,
         bool arrangeHeightFromDesiredSize,
-        DebugOverlayMetrics? metrics,
-        out bool layoutProducedWrites)
+        DebugOverlayMetrics? metrics)
     {
-        const int MaxLayoutPasses = 4;
+        const int MaxLayoutPasses = 8;
 
-        layoutProducedWrites = _pendingRenderHasLayoutImpact;
         var measureTicks = 0L;
         var arrangeTicks = 0L;
+        var settled = false;
 
+        LayoutIndex++;
+        _comparedMeasuresAcrossConstraints = false;
         _isInLayoutPass = true;
         try
         {
-            for (var pass = 0; pass < MaxLayoutPasses; pass++)
+            for (var pass = 1; pass <= MaxLayoutPasses && !settled; pass++)
             {
-                // Some virtualized controls can discover during arrange that their measured extent changed (for example
-                // a realized document block whose attached size differs from its cached measured size). Those controls
-                // request a same-frame stabilization pass so rendering does not expose the intermediate layout.
-                _layoutStabilizationRequested = false;
+                LayoutPass++;
+                LastLayoutPassCount = pass;
+                _measuresBeforeChange.Clear();
 
+                var startTimestamp = metrics is null ? 0 : Stopwatch.GetTimestamp();
+                Root.Measure(constraints);
                 if (metrics is not null)
                 {
-                    var t0 = Stopwatch.GetTimestamp();
-                    Root.Measure(constraints);
-                    measureTicks += Math.Max(0, Stopwatch.GetTimestamp() - t0);
-
-                    t0 = Stopwatch.GetTimestamp();
-                    var finalHeight = arrangeHeightFromDesiredSize ? Root.DesiredSize.Height : arrangeHeight;
-                    Root.Arrange(new Rectangle(0, 0, arrangeWidth, finalHeight));
-                    arrangeTicks += Math.Max(0, Stopwatch.GetTimestamp() - t0);
-                }
-                else
-                {
-                    Root.Measure(constraints);
-                    var finalHeight = arrangeHeightFromDesiredSize ? Root.DesiredSize.Height : arrangeHeight;
-                    Root.Arrange(new Rectangle(0, 0, arrangeWidth, finalHeight));
+                    measureTicks += Math.Max(0, Stopwatch.GetTimestamp() - startTimestamp);
                 }
 
-                var passProducedWrites = _pendingBindingWrites.Count > 0;
-                layoutProducedWrites |= passProducedWrites;
-                // Ensure any bindings updated during layout are processed before rendering (e.g. Bounds from Arrange).
-                if (passProducedWrites)
+                // The last pass arranges in any case, so that a layout that does not settle still has bounds.
+                if (NeedsMeasure() && pass < MaxLayoutPasses)
                 {
-                    ProcessBindingWrites();
+                    continue;
                 }
 
-                if (!_layoutStabilizationRequested)
+                startTimestamp = metrics is null ? 0 : Stopwatch.GetTimestamp();
+                var finalHeight = arrangeHeightFromDesiredSize ? Root.DesiredSize.Height : arrangeHeight;
+                Root.Arrange(new Rectangle(0, 0, arrangeWidth, finalHeight));
+                if (metrics is not null)
                 {
-                    break;
+                    arrangeTicks += Math.Max(0, Stopwatch.GetTimestamp() - startTimestamp);
                 }
+
+                var impact = ApplyBindingWrites();
+                settled = !MarkOutdatedMeasures() && impact == LayoutImpact.None;
             }
         }
         finally
@@ -2083,10 +2281,26 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
             _isInLayoutPass = false;
         }
 
+        // Draw a layout that does not settle and try once more. After that it waits for the next change, so that the app
+        // stays responsive.
+        _unsettledLayouts = settled ? 0 : _unsettledLayouts + 1;
+        _pendingRenderHasLayoutImpact = _unsettledLayouts == 1;
+        if (_pendingRenderHasLayoutImpact)
+        {
+            RequestRender();
+        }
+
         if (metrics is not null)
         {
             metrics.RenderMeasureTicks = measureTicks;
             metrics.RenderArrangeTicks = arrangeTicks;
+        }
+
+        // The visuals to arrange again after Measure are marked and run in this pass.
+        bool NeedsMeasure()
+        {
+            var impact = ApplyBindingWrites();
+            return MarkOutdatedMeasures() || impact == LayoutImpact.Measure;
         }
     }
 
@@ -2107,6 +2321,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
     private void RenderCore()
     {
         EnsureFocusInScope();
+        _pendingRenderHasLayoutImpact |= ApplyBindingWrites() != LayoutImpact.None;
 
         _inlineLiveRegionTopRow = null;
         _renderFrameIndex++;
@@ -2127,7 +2342,6 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
                 height != _lastRenderHeight ||
                 _pendingRenderHasLayoutImpact;
 
-            var layoutProducedWrites = false;
             if (layoutRequired)
             {
                 RunRootLayoutPasses(
@@ -2135,8 +2349,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
                     width,
                     height,
                     arrangeHeightFromDesiredSize: false,
-                    metrics,
-                    out layoutProducedWrites);
+                    metrics);
             }
 
             var wantsCursor = TryGetDesiredCursor(out var cursorX, out var cursorY);
@@ -2146,14 +2359,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
                 metrics?.AddSceneDirtyRect(dirtyRect);
             }
 
-            var fullRepaint =
-                _forceNextFullRepaint ||
-                width != _lastRenderWidth ||
-                height != _lastRenderHeight ||
-                layoutProducedWrites ||
-                _pendingRenderHasLayoutImpact;
-
-            var sceneRenderMode = DetermineSceneRenderMode(fullRepaint, dirtyRect);
+            var sceneRenderMode = DetermineSceneRenderMode(fullRepaint: layoutRequired, dirtyRect);
 
             _lastRenderWidth = width;
             _lastRenderHeight = height;
@@ -2206,7 +2412,6 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
                 }
             }
 
-            _pendingRenderHasLayoutImpact = false;
             _pendingRenderDirtyRectValid = false;
             CompleteRenderInvalidationState();
             return;
@@ -2223,7 +2428,6 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
                 viewportHeight != _lastRenderHeight ||
                 _pendingRenderHasLayoutImpact;
 
-            var layoutProducedWrites = false;
             if (layoutRequired)
             {
                 RunRootLayoutPasses(
@@ -2231,8 +2435,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
                     width,
                     viewportHeight,
                     arrangeHeightFromDesiredSize: !stretchRootToViewport,
-                    metrics,
-                    out layoutProducedWrites);
+                    metrics);
             }
 
             var wantsCursor = TryGetDesiredCursor(out var cursorX, out var cursorY);
@@ -2246,14 +2449,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
                 metrics?.AddSceneDirtyRect(dirtyRect);
             }
 
-            var fullRepaint =
-                _forceNextFullRepaint ||
-                width != _lastRenderWidth ||
-                viewportHeight != _lastRenderHeight ||
-                layoutProducedWrites ||
-                _pendingRenderHasLayoutImpact;
-
-            var sceneRenderMode = DetermineSceneRenderMode(fullRepaint, dirtyRect);
+            var sceneRenderMode = DetermineSceneRenderMode(fullRepaint: layoutRequired, dirtyRect);
 
             _lastRenderWidth = width;
             _lastRenderHeight = viewportHeight;
@@ -2309,7 +2505,6 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
 
             _inlineLiveRegionTopRow = _inlineHost.LiveRegionTopRow;
 
-            _pendingRenderHasLayoutImpact = false;
             _pendingRenderDirtyRectValid = false;
             CompleteRenderInvalidationState();
         }
@@ -2439,7 +2634,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
 
         if (_graphicsRenderableVisuals.TryGetValue(visual, out var graphics))
         {
-            using var session = BindingManager.Current.StartTracking();
+            using var session = BindingManager.Current.StartTracking(visual, DependencyKind.GraphicsRender);
             _graphicsRenderContext.BeginVisual(visual.GraphicsRenderId, effectiveClip);
             graphics.RenderGraphics(_graphicsRenderContext);
             visual.UpdateGraphicsRenderDependencies(session.Reads);

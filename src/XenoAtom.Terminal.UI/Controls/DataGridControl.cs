@@ -1065,7 +1065,6 @@ public sealed partial class DataGridControl : Visual, IScrollable, ISelectionOwn
         {
             _measuredRowsHeight = arrangedRowsHeight;
             RowHeightsVersion = ++_rowHeightsChangeCount;
-            App?.RequestLayoutStabilization();
         }
 
         if (_activeEditor is not null)

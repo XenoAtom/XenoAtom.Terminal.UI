@@ -40,8 +40,31 @@ When a bindable property is written (via generated setter or `BindingManager.Not
 raises `BindingManager.ValueChanged`. The `TerminalApp` records these bindings, and on the next tick it:
 
 1. Looks up impacted visuals in each dependency index.
-2. Marks those visuals out-of-date for the appropriate phase(s).
+2. Marks the visuals that missed the write out-of-date for the appropriate phase(s).
 3. Performs a single render if anything was invalidated.
+
+### Which run missed a write
+
+The binding manager counts the notified writes. A visual keeps, per phase, the count at the end of its last run: its stamp.
+A run missed a write when the write is newer than its stamp. A run that ended after the write has seen the new value, and is
+not repeated.
+
+A run that changes a list, or calls `NotifyValueChanged` for a value, after it has read it is out-of-date from its start.
+A bindable property cannot get there: its setter throws when the running phase, or one that waits for it, has read the property.
+
+### Layout passes
+
+A layout runs Measure, then Arrange, on the whole tree. Visuals that missed nothing answer from their cache.
+
+1. After Measure, the writes made so far are applied. When a Measure or an earlier phase missed one, the pass starts again.
+2. After Arrange, they are applied again. When a run missed one, another pass follows.
+3. A size that a parent used and that changed later in the same pass counts as missed too, and so does a change of the tree
+   made by another visual.
+4. After 8 passes the layout is drawn as it is. It is tried once more in the next frame, then waits for the next change.
+
+This is why a value written in Arrange and read by Measure reaches the screen in the same frame. It costs a pass, so prefer
+values that flow from Measure to Arrange to Render. For a change that is not the write of a bindable property, use a
+`LayoutTrigger`: call `Track()` where the value is read and `Raise()` where it changes.
 
 ## The five phases
 

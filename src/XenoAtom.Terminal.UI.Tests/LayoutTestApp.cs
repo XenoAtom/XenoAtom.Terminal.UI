@@ -17,7 +17,16 @@ internal sealed class LayoutTestApp : IDisposable
     public LayoutTestApp(Visual root, int width = 40, int height = 10)
     {
         Driver = new TerminalAppTestDriver(root, TerminalHostKind.Fullscreen, new TerminalSize(width, height));
-        Settle();
+        try
+        {
+            Settle();
+        }
+        catch
+        {
+            // The app is attached to the dispatcher of this thread: the next test could not start one.
+            Driver.Dispose();
+            throw;
+        }
     }
 
     public TerminalAppTestDriver Driver { get; }
@@ -55,12 +64,13 @@ internal sealed class LayoutTestApp : IDisposable
         return MaxFrames;
     }
 
-    /// <summary>Lays out every visual again as if none had ever been measured, then settles.</summary>
+    /// <summary>Runs every update, preparation of children, measure and arrange again, then settles.</summary>
     public void LayOutFromScratch()
     {
         foreach (var visual in App.Root.EnumerateVisualsDepthFirst().ToArray())
         {
-            visual.MarkMeasureDirty();
+            visual.MarkDynamicUpdateDirty();
+            visual.MarkPrepareChildrenDirty();
         }
 
         App.RequestFullRender();

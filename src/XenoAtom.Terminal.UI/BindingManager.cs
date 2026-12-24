@@ -59,8 +59,21 @@ public sealed class BindingManager
     private Queue<Action>? _deferredActions;
     private bool _isFlushingDeferredActions;
 
+    private long _clock;
+
     private int _suppressReadTrackingCount;
     private int _suppressWriteTrackingCount;
+
+    /// <summary>
+    /// Gets the number of writes notified so far on this thread. It orders the writes and the runs that read them.
+    /// </summary>
+    internal long Clock => _clock;
+
+    /// <summary>
+    /// Gets the stamp of the tracking scope that is about to end: the last value of <see cref="Clock"/> at which everything that
+    /// the scope has read was up to date.
+    /// </summary>
+    internal long GetRunStamp() => _tracking?.GetRunStamp() ?? _clock;
 
     /// <summary>
     /// Gets a value indicating whether a dependency-tracking scope is currently active.
@@ -130,6 +143,39 @@ public sealed class BindingManager
         current.Next = previous;
         _tracking = current;
         return new TrackingSession(current);
+    }
+
+    /// <summary>
+    /// Starts the tracking scope of a phase of a visual.
+    /// </summary>
+    internal TrackingSession StartTracking(Visual visual, TerminalApp.DependencyKind phase)
+    {
+        var session = StartTracking(name: null);
+        _tracking!.Visual = visual;
+        _tracking.Phase = phase;
+        return session;
+    }
+
+    /// <summary>
+    /// Gets a value indicating whether the innermost tracking scope is a phase of a visual.
+    /// </summary>
+    internal bool IsRunning(Visual visual, TerminalApp.DependencyKind phase)
+        => _tracking is { } tracking && ReferenceEquals(tracking.Visual, visual) && tracking.Phase == phase;
+
+    /// <summary>
+    /// Gets a value indicating whether a tracking scope, the innermost or an outer one, is a phase of a visual.
+    /// </summary>
+    internal bool IsRunningOrWaiting(Visual visual, TerminalApp.DependencyKind phase)
+    {
+        for (var context = _tracking; context is not null; context = context.Next)
+        {
+            if (ReferenceEquals(context.Visual, visual) && context.Phase == phase)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private TrackingContext NewTrackingContext()
@@ -343,7 +389,9 @@ public sealed class BindingManager
 
         if (Volatile.Read(ref _suppressWriteTrackingCount) == 0)
         {
-            RaiseValueChanged(new Binding(owner, accessor));
+            var binding = new Binding(owner, accessor);
+            _tracking?.MarkMissedWrite(binding);
+            RaiseValueChanged(binding);
         }
     }
 
@@ -399,6 +447,7 @@ public sealed class BindingManager
 
     private void RaiseValueChanged(Binding binding)
     {
+        _clock++;
         PropagateBoundValues(binding);
         ValueChanged?.Invoke(binding);
     }
@@ -507,6 +556,9 @@ public sealed class BindingManager
         private readonly HashSet<Binding> _reads = new(BindingReferenceComparer.Instance);
         private readonly HashSet<Binding> _writes = new(BindingReferenceComparer.Instance);
 
+        // The value of Clock before the first write that made a read of this scope out of date.
+        private long _firstMissedWrite = long.MaxValue;
+
         public TrackingContext(BindingManager owner)
         {
             Owner = owner;
@@ -518,16 +570,42 @@ public sealed class BindingManager
 
         public string? Name { get; set; }
 
+        /// <summary>Gets or sets the visual whose phase this scope tracks, or <see langword="null"/> for any other scope.</summary>
+        public Visual? Visual { get; set; }
+
+        public TerminalApp.DependencyKind Phase { get; set; }
+
         public IReadOnlySet<Binding> Reads => _reads;
 
         public IReadOnlySet<Binding> Writes => _writes;
 
+        public string Description => Visual is null ? Name ?? "unnamed" : $"{Phase} of {Visual.GetType().Name}";
+
         public void Reset()
         {
             Name = null;
+            Visual = null;
             Next = null;
             _reads.Clear();
             _writes.Clear();
+            _firstMissedWrite = long.MaxValue;
+        }
+
+        public long GetRunStamp() => Math.Min(_firstMissedWrite, Owner._clock);
+
+        /// <summary>
+        /// Records a write that no rule forbids, such as the change of a list, for this scope and the outer ones that have read
+        /// the old value. Their run is out of date from its start.
+        /// </summary>
+        public void MarkMissedWrite(Binding binding)
+        {
+            for (var context = this; context is not null; context = context.Next)
+            {
+                if (context._reads.Contains(binding))
+                {
+                    context._firstMissedWrite = Math.Min(context._firstMissedWrite, Owner._clock);
+                }
+            }
         }
 
         // Not inlined on purpose: inlined (with the HashSet lookups) into a caller that already inlined BindingManager.RegisterRead,
@@ -560,7 +638,7 @@ public sealed class BindingManager
                 {
                     if (next._reads.Contains(binding))
                     {
-                        throw new InvalidOperationException($"Dependency loop detected when writing `{owner.GetType().Name}.{accessor.Name}` which was already read in an upper tracking context `{next.Name ?? "unnamed"}`");
+                        throw new InvalidOperationException($"Dependency loop detected when writing `{owner.GetType().Name}.{accessor.Name}` which was already read in an upper tracking context `{next.Description}`");
                     }
                     next = next.Next;
                 }

@@ -43,39 +43,47 @@ Every phase: failing tests first, implementation, docs, Release build and full t
 
 - [x] Test helper that settles an app, reads its screen and forces a full layout (`LayoutTestApp`)
 - [x] Tests for the read-then-write exception and the nested dependency loop (`BindingManagerTrackingTests`)
-- [ ] Review
+- [x] Review
 
 ### Phase 1: changes of the tree request a layout
 
 - [x] Bugs 4 and 5: `AttachChild`, `DetachChild`, computed properties and `RegisterDynamicUpdate` request a layout outside a pass
 - [x] Bug 9: `Popup` keeps the content size that its Measure found
 - [x] Test: every control arranged twice gives the same bounds (`LayoutRepeatTests`)
-- [ ] Review
+- [x] Review
 
 ### Phase 2: stamps and the layout loop
 
-- [ ] Clock in `BindingManager`, stamps in `Visual`
-- [ ] `TerminalApp` marks only the runs that missed a write, during and after a pass
-- [ ] Layout loop with a limit, one more frame when it did not settle
-- [ ] `LayoutTrigger`; `DocumentFlow` raises it once per width and extent (bug 8)
-- [ ] `RequestLayoutStabilization` removed
-- [ ] Bugs 1 and 3, a change shown in one frame
-- [ ] Test: random actions, also overlapping ones, give the screen of a full layout
+- [x] Clock in `BindingManager`, stamps in `Visual`
+- [x] `TerminalApp` marks only the runs that missed a write, during and after a pass
+- [x] Layout loop with a limit, one more frame when it did not settle; the last pass always arranges
+- [x] A change of the tree by another visual during a pass, and a size that a later change made out of date, repeat the pass
+- [x] `NotifyValueChanged` and lists make a run that has read them out of date
+- [x] `LayoutTrigger`; `DocumentFlow` raises it once per width and extent (bug 8)
+- [x] `RequestLayoutStabilization` removed
+- [x] Bugs 1 and 3, a change shown in one frame
+- [x] Test: random actions, also overlapping ones, give the screen of a full layout (`LayoutConsistencyTests`)
 - [ ] Review
 
 ### Phase 3: nothing lost
 
-- [ ] Bug 7: bound values always follow their source
+- [ ] Bug 7: bound values always follow their source, for `SetValue` and for `NotifyValueChanged`
 - [ ] Bug 2: a run depends on unattached elements that existed before it, not on what it created
+- [ ] The first run of a reader that then changes what it read
+- [ ] Elements of the user, `IVisualElement` without a base class of the library
+- [ ] An unattached element changed on another thread
+- [ ] `TabPage` keeps its record equality, and a copy made by `with` counts as created by the run
 - [ ] Test: a `ComputedVisual` factory still builds once
 - [ ] Review
 
 ### Phase 4: direct scroll model
 
 - [ ] `[Bindable(AllowReadThenWrite = true)]` in the attribute and the source generator
-- [ ] `ScrollModel` tracks offset, viewport and extent
+- [ ] `ScrollModel` tracks offset, viewport and extent, each axis on its own
+- [ ] Reading one property again does not clear the missed write of another
 - [ ] Mirrors removed: `ScrollVersion` in 7 controls, `…FromPrepare` in `ScrollViewer`, `ActiveEditorScrollVersion`
 - [ ] Bug 6: `SetFilters` without `SuppressWriteTracking`
+- [ ] `LogControl` appends in one pass (the `…FromPrepare` mirror makes it two since phase 2)
 - [ ] Review
 
 ### Phase 5: primitives instead of version counters
@@ -106,6 +114,13 @@ Every phase: failing tests first, implementation, docs, Release build and full t
 - The small fix of the analysis is not a step of its own: its follow-up layout would be replaced by phase 2.
 - `LayoutTrigger` comes in phase 2 and the opt-in attribute in phase 4, where they are first needed, instead of phase 5.
 - The default exception stays. A property opts in one by one.
+- `LayoutTrigger` is public: a control of the user can need it as `DocumentFlow` does.
+- A run that changes a list it has read is out of date from its start. Updates and `PrepareChildren` repeat until they settle, Measure and Arrange once per layout: a control that fills a list each time it is arranged would never settle.
+- A stamp tells about the last run only. When a change makes a size out of date that the pass has used, the pass keeps it and compares it at the end of the phase.
+- A visual that changes its own children while it is measured or arranged lays them out itself. Any other change of the tree during a pass repeats the pass.
 
 ## Review log
+
+- Phase 0, `da86ad8`: 11 findings. 1 to 7 fixed in phase 2, 8 to 10 are steps of phase 3, 11 of phase 4.
+- Phase 1, `bdf3b61` and `1282f1c`: 5 findings and one older gap (`CodeEditor.NotifyLineVisualChanged`), all fixed in phase 2.
 

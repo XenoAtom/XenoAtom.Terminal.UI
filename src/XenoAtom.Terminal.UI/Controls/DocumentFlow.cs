@@ -520,6 +520,8 @@ public sealed partial class DocumentFlow : Visual, IScrollable
         private bool _layoutCacheValid;
         private int _arrangeGeneration;
         private int _extentHeight;
+        private readonly Dictionary<int, int> _extentHeightsByWidth = new();
+        private readonly LayoutTrigger _extentHeightChanged = new();
         private int _recycledVisualCount;
 
         public DocumentFlowContentVisual(DocumentFlow owner)
@@ -621,6 +623,8 @@ public sealed partial class DocumentFlow : Visual, IScrollable
             EnsureLayouts(width);
             RefreshLayoutsForRealizedVisualSizeChanges(_owner._items, width, _owner.ItemSpacing, _owner.ItemPadding);
             QueueFollowTailScrollIfExtentChanged(previousExtentHeight);
+            _extentHeightChanged.Track();
+            _extentHeightsByWidth[width] = _extentHeight;
 
             var desired = constraints.Clamp(new Size(
                 Math.Max(1, width),
@@ -651,15 +655,24 @@ public sealed partial class DocumentFlow : Visual, IScrollable
             var width = Math.Max(1, finalRect.Width);
             var previousExtentHeight = _extentHeight;
             EnsureLayouts(width);
+            _extentHeightsByWidth.TryAdd(width, _extentHeight);
             RefreshLayoutsForRealizedVisualSizeChanges(_owner._items, width, _owner.ItemSpacing, _owner.ItemPadding);
             QueueFollowTailScrollIfExtentChanged(previousExtentHeight);
-            RequestLayoutStabilizationIfExtentChanged(previousExtentHeight);
 
             _scroll.SetViewport(finalRect.Width, finalRect.Height);
             _scroll.SetExtent(finalRect.Width, _extentHeight);
             _owner.TryApplyPendingScrollRequest();
 
             RealizeVisibleBlocks(finalRect);
+
+            // A realized block can have another height than the one measured before it was attached. Heights are compared for
+            // one width only: a scroll viewer arranges its content with and without the width of its scroll bar, and wrapped
+            // text has another height for each.
+            if (_extentHeightsByWidth[width] != _extentHeight)
+            {
+                _extentHeightsByWidth[width] = _extentHeight;
+                _extentHeightChanged.Raise();
+            }
         }
 
         protected override void RenderOverride(CellBuffer buffer)
@@ -732,6 +745,12 @@ public sealed partial class DocumentFlow : Visual, IScrollable
                 !HasDocumentVersionChanges(items, viewportWidth))
             {
                 return;
+            }
+
+            if (_layoutWidth == viewportWidth || _extentHeightsByWidth.Count > 8)
+            {
+                // The content changed, not only the width.
+                _extentHeightsByWidth.Clear();
             }
 
             _layoutWidth = viewportWidth;
@@ -1123,16 +1142,7 @@ public sealed partial class DocumentFlow : Visual, IScrollable
             RecomputeDocumentOffsetsFrom(documentIndex, _owner.ItemSpacing);
             _scroll.SetExtent(viewportWidth, _extentHeight);
             QueueFollowTailScrollIfExtentChanged(previousExtentHeight);
-            RequestLayoutStabilizationIfExtentChanged(previousExtentHeight);
             _owner.TryApplyPendingScrollRequest();
-        }
-
-        private void RequestLayoutStabilizationIfExtentChanged(int previousExtentHeight)
-        {
-            if (_extentHeight != previousExtentHeight)
-            {
-                App?.RequestLayoutStabilization();
-            }
         }
 
         private void RecycleActiveBlocksNoLongerMatchingItems(BindableList<DocumentFlowItem> items)

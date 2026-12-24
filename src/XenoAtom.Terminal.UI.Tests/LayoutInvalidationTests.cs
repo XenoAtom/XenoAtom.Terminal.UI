@@ -3,6 +3,8 @@
 // See license.txt file in the project root for full license information.
 
 using XenoAtom.Terminal.UI.Controls;
+using XenoAtom.Terminal.UI.Geometry;
+using XenoAtom.Terminal.UI.Layout;
 
 namespace XenoAtom.Terminal.UI.Tests;
 
@@ -82,5 +84,185 @@ public sealed class LayoutInvalidationTests
         app.Settle();
 
         Assert.AreEqual("a longer text", app.Row(0));
+    }
+
+    [TestMethod]
+    [DataRow(Phase.PrepareChildren)]
+    [DataRow(Phase.Measure)]
+    [DataRow(Phase.Arrange)]
+    [DataRow(Phase.AfterArrange)]
+    public void ReplacingASlotOfAVisualThatWasLaidOutBefore_ShowsTheNewVisual(Phase phase)
+    {
+        var header = new Header { Left = new TextBlock("old") };
+        var later = new ActingVisual(phase, () => header.Left = new TextBlock("a longer text"));
+        using var app = new LayoutTestApp(new VStack(header, later));
+
+        later.Enabled = true;
+        app.Settle();
+
+        Assert.AreEqual("a longer text", app.Row(0));
+    }
+
+    [TestMethod]
+    [DataRow(Phase.PrepareChildren)]
+    [DataRow(Phase.Measure)]
+    [DataRow(Phase.Arrange)]
+    [DataRow(Phase.AfterArrange)]
+    public void ReplacingASlotBehindAPopup_ShowsTheNewVisual(Phase phase)
+    {
+        var header = new Header { Left = new TextBlock("old") };
+        var later = new ActingVisual(phase, () => header.Left = new TextBlock("a longer text"));
+        using var app = new LayoutTestApp(new VStack(header, later));
+        new Popup(new Button("modal")) { OffsetY = 5 }.Show();
+        app.Settle();
+
+        later.Enabled = true;
+        app.Settle();
+
+        Assert.AreEqual("a longer text", app.Row(0));
+    }
+
+    [TestMethod]
+    [DataRow(Phase.PrepareChildren)]
+    [DataRow(Phase.Measure)]
+    [DataRow(Phase.Arrange)]
+    [DataRow(Phase.AfterArrange)]
+    public void RegisteringAnUpdateOfAVisualThatWasLaidOutBefore_LaysItOutAgain(Phase phase)
+    {
+        var earlier = new PlainModelVisual();
+        var later = new ActingVisual(phase, () => earlier.Update(static visual => visual.Rows = 3));
+        using var app = new LayoutTestApp(new VStack(earlier, later));
+
+        later.Enabled = true;
+        app.Settle();
+
+        Assert.AreEqual(3, earlier.Bounds.Height);
+        Assert.AreEqual(3, later.Bounds.Y);
+    }
+
+    [TestMethod]
+    [DataRow(Phase.PrepareChildren)]
+    [DataRow(Phase.Measure)]
+    [DataRow(Phase.Arrange)]
+    [DataRow(Phase.AfterArrange)]
+    public void AddingAChildToAnAncestor_ShowsTheNewVisual(Phase phase)
+    {
+        // The header measures its left slot before its right one.
+        var header = new Header();
+        var child = new ActingVisual(phase, () => header.Left = new TextBlock("added"));
+        header.Right = child;
+        using var app = new LayoutTestApp(new VStack(header));
+
+        child.Enabled = true;
+        app.Settle();
+
+        Assert.StartsWith("added", app.Row(0));
+    }
+
+    [TestMethod]
+    public void AVisualThatReplacesItsOwnChildInArrange_NeedsOnePass()
+    {
+        var control = new RealizingVisual();
+        using var app = new LayoutTestApp(new VStack(control));
+
+        control.Text = "changed";
+        app.Settle();
+
+        Assert.AreEqual("changed", app.Row(0));
+        Assert.AreEqual(1, app.App.LastLayoutPassCount);
+    }
+
+    /// <summary>When an <see cref="ActingVisual"/> runs its action.</summary>
+    public enum Phase
+    {
+        PrepareChildren,
+        Measure,
+        Arrange,
+        AfterArrange,
+    }
+}
+
+/// <summary>
+/// Runs an action once, in one of its phases.
+/// </summary>
+internal sealed class ActingVisual(LayoutInvalidationTests.Phase phase, Action action) : Visual
+{
+    private readonly State<bool> _enabled = new(false);
+    private bool _done;
+
+    public bool Enabled
+    {
+        get => _enabled.Value;
+        set => _enabled.Value = value;
+    }
+
+    protected override void PrepareChildren() => Act(LayoutInvalidationTests.Phase.PrepareChildren);
+
+    protected override SizeHints MeasureCore(in LayoutConstraints constraints)
+    {
+        Act(LayoutInvalidationTests.Phase.Measure);
+        return SizeHints.Fixed(new Size(3, 1));
+    }
+
+    protected override void ArrangeCore(in Rectangle finalRect)
+    {
+        Act(LayoutInvalidationTests.Phase.Arrange);
+        if (Enabled)
+        {
+            BindingManager.Current.RunAfterTracking(() => Act(LayoutInvalidationTests.Phase.AfterArrange));
+        }
+    }
+
+    private void Act(LayoutInvalidationTests.Phase current)
+    {
+        if (current == phase && Enabled && !_done)
+        {
+            _done = true;
+            action();
+        }
+    }
+}
+
+/// <summary>
+/// Has a height that no binding tells about.
+/// </summary>
+internal sealed class PlainModelVisual : Visual
+{
+    public int Rows { get; set; } = 1;
+
+    protected override SizeHints MeasureCore(in LayoutConstraints constraints) => SizeHints.Fixed(new Size(3, Rows));
+}
+
+/// <summary>
+/// Creates its child while it is arranged, as a control does that realizes the visible items only.
+/// </summary>
+internal sealed class RealizingVisual : Visual
+{
+    private readonly State<string> _text = new("");
+    private Visual? _child;
+
+    public string Text
+    {
+        get => _text.Value;
+        set => _text.Value = value;
+    }
+
+    protected override int ChildrenCount => _child is null ? 0 : 1;
+
+    protected override Visual GetChild(int index) => _child!;
+
+    protected override SizeHints MeasureCore(in LayoutConstraints constraints) => SizeHints.Fixed(new Size(20, 1));
+
+    protected override void ArrangeCore(in Rectangle finalRect)
+    {
+        if (_child is not null)
+        {
+            DetachChild(_child);
+        }
+
+        _child = new TextBlock(Text);
+        AttachChild(_child);
+        _child.Measure(new LayoutConstraints(0, finalRect.Width, 0, finalRect.Height));
+        _child.Arrange(finalRect);
     }
 }

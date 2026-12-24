@@ -44,6 +44,17 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
     private Size _lastDesiredSizeWithoutMargin;
 
     private bool _hasComputedPropertyRunner;
+
+    // BindingManager.Clock at the end of the last run of each phase. A run has missed the writes made after its stamp.
+    private long _dynamicUpdateStamp;
+    private long _prepareChildrenStamp;
+    private long _measureStamp;
+    private long _arrangeStamp;
+    private long _renderStamp;
+    private int _measureUsedInPass;
+    private int _measureRepeatedInLayout;
+    private int _arrangeRepeatedInLayout;
+
     private bool _dynamicUpdatesDirty;
     private bool _prepareChildrenDirty = true;
     private bool _measureDirty = true;
@@ -424,9 +435,7 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
             child.AttachToApp(App);
         }
 
-        // The visual tree changed; parent layout caches are no longer valid.
-        MarkMeasureDirty();
-        App?.RequestLayout();
+        InvalidateMeasure();
     }
 
     /// <summary>
@@ -449,9 +458,7 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
 
         child.Parent = null;
 
-        // The visual tree changed; parent layout caches are no longer valid.
-        MarkMeasureDirty();
-        App?.RequestLayout();
+        InvalidateMeasure();
     }
 
     /// <summary>
@@ -732,8 +739,7 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
         ArgumentNullException.ThrowIfNull(configure);
         _dynamicUpdates ??= new List<Action<Visual>>();
         _dynamicUpdates.Add(configure);
-        MarkDynamicUpdateDirty();
-        App?.RequestLayout();
+        InvalidateDynamicUpdates();
     }
 
     /// <summary>
@@ -771,8 +777,7 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
             }
         }
 
-        MarkDynamicUpdateDirty();
-        App?.RequestLayout();
+        InvalidateDynamicUpdates();
     }
 
     /// <summary>
@@ -795,8 +800,7 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
             _computedProperties = null;
         }
 
-        MarkDynamicUpdateDirty();
-        App?.RequestLayout();
+        InvalidateDynamicUpdates();
     }
 
     internal bool HasComputedProperty(BindingAccessor accessor)
@@ -955,7 +959,7 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
         var metrics = App?.DebugOverlayMetrics;
         var startTimestamp = metrics is null ? 0 : Stopwatch.GetTimestamp();
 
-        using (var session = BindingManager.Current.StartTracking())
+        using (var session = BindingManager.Current.StartTracking(this, TerminalApp.DependencyKind.PrepareChildren))
         {
             PrepareChildren();
             if (metrics is not null)
@@ -969,6 +973,7 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
             }
 
             _prepareChildrenDirty = false;
+            _prepareChildrenStamp = BindingManager.Current.GetRunStamp();
         }
     }
 
@@ -997,6 +1002,7 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
         VerifyAccess();
         EnsureDynamicUpdatesApplied();
         EnsureChildrenPrepared();
+        _measureUsedInPass = App?.LayoutPass ?? 0;
 
         if (!_measureDirty && _hasLastMeasure && constraints.Equals(_lastMeasureConstraints))
         {
@@ -1010,7 +1016,7 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
         var startTimestamp = metrics is null ? 0 : Stopwatch.GetTimestamp();
 
         SizeHints measureHints;
-        using (var session = BindingManager.Current.StartTracking())
+        using (var session = BindingManager.Current.StartTracking(this, TerminalApp.DependencyKind.Measure))
         {
             if (!IsVisible)
             {
@@ -1049,6 +1055,7 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
             }
 
             _measureDirty = false;
+            _measureStamp = GetLayoutRunStamp(ref _measureRepeatedInLayout);
             _hasLastMeasure = true;
             _lastMeasureConstraints = constraints;
         }
@@ -1080,7 +1087,7 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
         var metrics = App?.DebugOverlayMetrics;
         var startTimestamp = metrics is null ? 0 : Stopwatch.GetTimestamp();
 
-        using (var session = BindingManager.Current.StartTracking())
+        using (var session = BindingManager.Current.StartTracking(this, TerminalApp.DependencyKind.Arrange))
         {
             if (!IsVisible)
             {
@@ -1101,6 +1108,7 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
             }
 
             _arrangeDirty = false;
+            _arrangeStamp = GetLayoutRunStamp(ref _arrangeRepeatedInLayout);
             _hasLastArrange = true;
             _lastArrangeRect = finalRect;
         }
@@ -1393,7 +1401,7 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
 
         var metrics = App?.DebugOverlayMetrics;
         bool visible;
-        using (var session = BindingManager.Current.StartTracking())
+        using (var session = BindingManager.Current.StartTracking(this, TerminalApp.DependencyKind.Render))
         {
             visible = IsVisible;
             if (visible)
@@ -1416,6 +1424,8 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
             {
                 App.UpdateBindingReadsForVisual(this, TerminalApp.DependencyKind.Render, _renderDeps!);
             }
+
+            _renderStamp = BindingManager.Current.GetRunStamp();
         }
 
         if (!visible)
@@ -1505,7 +1515,7 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
         var metrics = App?.DebugOverlayMetrics;
         var startTimestamp = metrics is null ? 0 : Stopwatch.GetTimestamp();
 
-        using (var session = BindingManager.Current.StartTracking())
+        using (var session = BindingManager.Current.StartTracking(this, TerminalApp.DependencyKind.DynamicUpdate))
         {
             var app = App;
 
@@ -1520,6 +1530,8 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
             {
                 App.UpdateBindingReadsForVisual(this, TerminalApp.DependencyKind.DynamicUpdate, _dynamicUpdateDeps!);
             }
+
+            _dynamicUpdateStamp = BindingManager.Current.GetRunStamp();
         }
 
         if (metrics is not null)
@@ -1624,6 +1636,76 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
         }
     }
 
+    /// <summary>
+    /// Gets the stamp of a Measure or an Arrange that is about to end.
+    /// </summary>
+    /// <remarks>
+    /// A run that changes a list that it has read is out of date from its start. It is repeated, but only once per layout:
+    /// a control that fills a list each time it is arranged would never settle.
+    /// </remarks>
+    private long GetLayoutRunStamp(ref int repeatedInLayout)
+    {
+        var manager = BindingManager.Current;
+        var stamp = manager.GetRunStamp();
+        if (stamp == manager.Clock || App is not { } app)
+        {
+            return stamp;
+        }
+
+        if (repeatedInLayout == app.LayoutIndex)
+        {
+            return manager.Clock;
+        }
+
+        repeatedInLayout = app.LayoutIndex;
+        return stamp;
+    }
+
+    /// <summary>
+    /// Gets a value indicating whether the last run of a phase ended before a write, so that it has not seen its value.
+    /// </summary>
+    /// <param name="kind">The phase.</param>
+    /// <param name="writeStamp">The value of <see cref="BindingManager.Clock"/> after the write.</param>
+    internal bool HasMissedWrite(TerminalApp.DependencyKind kind, long writeStamp)
+        => writeStamp > kind switch
+        {
+            TerminalApp.DependencyKind.DynamicUpdate => _dynamicUpdateStamp,
+            TerminalApp.DependencyKind.PrepareChildren => _prepareChildrenStamp,
+            TerminalApp.DependencyKind.Measure => _measureStamp,
+            TerminalApp.DependencyKind.Arrange => _arrangeStamp,
+            TerminalApp.DependencyKind.Render => _renderStamp,
+            _ => throw new ArgumentOutOfRangeException(nameof(kind)),
+        };
+
+    /// <summary>
+    /// Gets a value indicating whether the result of <see cref="Measure(in LayoutConstraints)"/> is out of date.
+    /// </summary>
+    internal bool IsMeasureDirty => _measureDirty;
+
+    /// <summary>
+    /// Gets the constraints of the last run of <see cref="Measure(in LayoutConstraints)"/>.
+    /// </summary>
+    internal LayoutConstraints LastMeasureConstraints => _lastMeasureConstraints;
+
+    /// <summary>
+    /// Gets the value of <see cref="TerminalApp.LayoutPass"/> when <see cref="Measure(in LayoutConstraints)"/> was last called.
+    /// </summary>
+    internal int MeasureUsedInPass => _measureUsedInPass;
+
+    internal void MarkDynamicUpdateDirtyLocal()
+    {
+        _dynamicUpdatesDirty = true;
+        _dynamicUpdateDeps = null;
+        MarkMeasureDirtyLocal();
+    }
+
+    internal void MarkPrepareChildrenDirtyLocal()
+    {
+        _prepareChildrenDirty = true;
+        _prepareChildrenDeps = null;
+        MarkMeasureDirtyLocal();
+    }
+
     internal void MarkDynamicUpdateDirty()
     {
         _dynamicUpdatesDirty = true;
@@ -1659,7 +1741,7 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
     //    }
     //}
 
-    private void MarkMeasureDirtyLocal()
+    internal void MarkMeasureDirtyLocal()
     {
         _measureDirty = true;
         _hasLastMeasure = false;
@@ -1679,6 +1761,21 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
 
         MarkMeasureDirtyLocal();
         Parent?.MarkMeasureDirty();
+    }
+
+    /// <summary>
+    /// Measures this visual again after a change that is not the write of a bindable property, such as an attached child.
+    /// </summary>
+    internal void InvalidateMeasure()
+    {
+        App?.RequestLayout(this);
+        MarkMeasureDirty();
+    }
+
+    private void InvalidateDynamicUpdates()
+    {
+        App?.RequestLayout(this);
+        MarkDynamicUpdateDirty();
     }
 
     internal void MarkArrangeDirtyLocal()
