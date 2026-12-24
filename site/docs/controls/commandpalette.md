@@ -22,6 +22,10 @@ title: CommandPalette
 
 Only commands marked with `CommandPresentation.CommandPalette` are shown.
 
+While the palette is open, its list follows the `IsVisible` and `CanExecute` predicates of the commands: it changes with every
+bindable value that they read, such as a `State<T>`. A predicate that depends on anything else is evaluated again when the query
+changes or when the palette is shown.
+
 If a command defines `Command.Name`, the default palette template shows it before the label markup (for example `/open - Open File`). Commands without a name still render only their label.
 
 ## Typical usage

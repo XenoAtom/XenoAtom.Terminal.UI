@@ -952,6 +952,109 @@ public sealed class CommandPaletteTests
         Assert.IsTrue(rendered.Contains('░') || rendered.Contains('█'), "Expected a scroll bar to render for long result lists.");
     }
 
+    [TestMethod]
+    [DataRow("", false)]
+    [DataRow("he", false)]
+    [DataRow("", true)]
+    [DataRow("he", true)]
+    public void CommandPalette_Follows_What_IsVisible_Reads(string query, bool isInWindow)
+    {
+        var isVisible = new State<bool>(true);
+        var palette = new CommandPalette();
+        using var app = OpenPalette(palette, isInWindow, CreateCommand("Hello", isVisible: _ => isVisible.Value), CreateCommand("Help"));
+        palette.QueryText = query;
+        app.Settle();
+        StringAssert.Contains(app.Screen, "Hello");
+
+        isVisible.Value = false;
+        app.Settle();
+        Assert.DoesNotContain("Hello", app.Screen);
+        StringAssert.Contains(app.Screen, "Help");
+
+        isVisible.Value = true;
+        app.Settle();
+        StringAssert.Contains(app.Screen, "Hello");
+    }
+
+    [TestMethod]
+    public void CommandPalette_Follows_What_CanExecute_Reads()
+    {
+        var invoked = 0;
+        var canExecute = new State<bool>(false);
+        var palette = new CommandPalette();
+        using var app = OpenPalette(palette, isInWindow: true, CreateCommand("Hello", _ => invoked++, canExecute: _ => canExecute.Value));
+        app.SendKey(TerminalKey.Enter);
+        Assert.AreEqual(0, invoked);
+
+        canExecute.Value = true;
+        app.Settle();
+        app.SendKey(TerminalKey.Enter);
+        Assert.AreEqual(1, invoked);
+    }
+
+    [TestMethod]
+    public void CommandPalette_Keeps_The_Selected_Command_When_Another_One_Is_Hidden()
+    {
+        var invoked = "";
+        var isVisible = new State<bool>(true);
+        var palette = new CommandPalette();
+        using var app = OpenPalette(
+            palette,
+            isInWindow: true,
+            CreateCommand("Hello", _ => invoked += "Hello", isVisible: _ => isVisible.Value),
+            CreateCommand("Help", _ => invoked += "Help"),
+            CreateCommand("Here", _ => invoked += "Here"));
+        app.SendKey(TerminalKey.Down);
+
+        isVisible.Value = false;
+        app.Settle();
+        app.SendKey(TerminalKey.Enter);
+        Assert.AreEqual("Help", invoked);
+    }
+
+    [TestMethod]
+    public void CommandPalette_Selects_The_First_Command_When_It_Is_Shown_Again()
+    {
+        var invoked = "";
+        var palette = new CommandPalette();
+        using var app = OpenPalette(palette, isInWindow: true, CreateCommand("Hello", _ => invoked += "Hello"), CreateCommand("Help", _ => invoked += "Help"));
+        app.SendKey(TerminalKey.Down);
+        app.SendKey(TerminalKey.Escape);
+
+        palette.Show();
+        app.Settle();
+        app.SendKey(TerminalKey.Enter);
+        Assert.AreEqual("Hello", invoked);
+    }
+
+    private static LayoutTestApp OpenPalette(CommandPalette palette, bool isInWindow, params Command[] commands)
+    {
+        var app = new LayoutTestApp(isInWindow ? new VStack() : palette, 60, 14);
+        foreach (var command in commands)
+        {
+            app.App.AddGlobalCommand(command);
+        }
+
+        if (isInWindow)
+        {
+            palette.Show();
+        }
+
+        app.Settle();
+        return app;
+    }
+
+    private static Command CreateCommand(string name, Action<Visual>? execute = null, Func<Visual, bool>? isVisible = null, Func<Visual, bool>? canExecute = null)
+        => new()
+        {
+            Id = name,
+            LabelMarkup = name,
+            Presentation = CommandPresentation.CommandPalette,
+            Execute = execute ?? (_ => { }),
+            IsVisible = isVisible,
+            CanExecute = canExecute,
+        };
+
     private static Dialog GetHostDialog(CommandPalette palette)
         => (Dialog)typeof(CommandPalette).GetField("_hostDialog", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(palette)!;
 

@@ -26,9 +26,9 @@ public sealed partial class CommandPalette : Visual
     private readonly List<(int Score, ResolvedCommand Command)> _matches;
 
     private bool _syncingQueryTextFromSearchBox;
-    private string _lastQuery = string.Empty;
-    private int _lastCommandStamp = int.MinValue;
-    private Visual? _lastFocusContext;
+
+    // The query of the results, or null when the next ones start with their first command selected.
+    private string? _lastQuery;
 
     private Dialog? _hostDialog;
     private Visual? _focusContext;
@@ -100,11 +100,9 @@ public sealed partial class CommandPalette : Visual
         _ = sender;
         _ = e;
         SyncQueryTextFromSearchBox();
-        InvalidateResults();
 
-        // Filtering must update immediately as users type. Rendering can happen without a full measure pass
-        // (e.g. text editor redraws), so keep the item list in sync here instead of relying solely on MeasureCore.
-        EnsureResultsUpToDate();
+        // Do not wait for PrepareChildren: the next key can already run the selected command.
+        RefreshResults();
     }
 
     /// <summary>
@@ -129,7 +127,7 @@ public sealed partial class CommandPalette : Visual
         if (IsAttachedToHostDialog())
         {
             _focusContext ??= app.FocusedElement;
-            InvalidateResults();
+            ResetResults();
             ApplyHostChrome(GetStyle<CommandPaletteStyle>());
             app.Post(FocusSearch);
             return;
@@ -144,7 +142,7 @@ public sealed partial class CommandPalette : Visual
         var content = style.PopupTemplateFactory?.Invoke(this) ?? this;
         _hostDialog!.Content = content;
         EnsureHostGeometry(app.Root.Bounds, style);
-        InvalidateResults();
+        ResetResults();
 
         _hostDialog.Show();
         app.Post(RealignHostDialog);
@@ -188,12 +186,14 @@ public sealed partial class CommandPalette : Visual
     protected override Visual GetChild(int index) => index == 0 ? _content : throw new ArgumentOutOfRangeException(nameof(index));
 
     /// <inheritdoc />
-    protected override SizeHints MeasureCore(in LayoutConstraints constraints)
+    protected override void PrepareChildren()
     {
         _resultsInvalidated.Track();
-        EnsureResultsUpToDate();
-        return _content.Measure(constraints);
+        RefreshResults();
     }
+
+    /// <inheritdoc />
+    protected override SizeHints MeasureCore(in LayoutConstraints constraints) => _content.Measure(constraints);
 
     /// <inheritdoc />
     protected override void ArrangeCore(in Rectangle finalRect)
@@ -233,19 +233,15 @@ public sealed partial class CommandPalette : Visual
         // An update that sets the query must not depend on the search box and the results, which this changes.
         using var _ = BindingManager.Current.SuppressReadTracking();
         SyncSearchBoxFromQueryText(value ?? string.Empty);
-        InvalidateResults();
-        EnsureResultsUpToDate();
     }
 
-    private void InvalidateResults()
+    private void ResetResults()
     {
-        _lastCommandStamp = int.MinValue;
-        _lastQuery = string.Empty;
-        _lastFocusContext = null;
+        _lastQuery = null;
         _resultsInvalidated.Raise();
     }
 
-    private void EnsureResultsUpToDate()
+    private void RefreshResults()
     {
         var app = App ?? _hostDialog?.App;
         if (app is null)
@@ -259,34 +255,14 @@ public sealed partial class CommandPalette : Visual
             focus = null;
         }
 
+        // PrepareChildren runs again when anything changes that a predicate of a command reads here.
         var query = (QueryText ?? string.Empty).Trim();
-        var stamp = ComputeCommandStamp(app, focus);
+        CommandQuery.Collect(app, focus, CommandPresentation.CommandPalette, _collectedCommands);
+        FindMatches(query);
 
-        if (stamp == _lastCommandStamp
-            && string.Equals(query, _lastQuery, StringComparison.Ordinal)
-            && ReferenceEquals(focus, _lastFocusContext))
-        {
-            return;
-        }
-
-        _lastCommandStamp = stamp;
+        using var _ = BindingManager.Current.SuppressReadTracking();
+        ShowMatches(keepsSelection: string.Equals(query, _lastQuery, StringComparison.Ordinal));
         _lastQuery = query;
-        _lastFocusContext = focus;
-        RebuildResults(app, focus, query);
-    }
-
-    private static int ComputeCommandStamp(TerminalApp app, Visual? focus)
-    {
-        focus ??= app.FocusedElement;
-
-        var stamp = 17;
-        for (var v = focus; v is not null; v = v.Parent)
-        {
-            stamp = unchecked((stamp * 31) + v.Commands.Version);
-        }
-
-        stamp = unchecked((stamp * 31) + app.GlobalCommands.Version);
-        return stamp;
     }
 
     private void ApplyStyle(CommandPaletteStyle style)
@@ -551,14 +527,9 @@ public sealed partial class CommandPalette : Visual
         _searchBox.CaretIndex = _searchBox.TextDocument.CurrentSnapshot.Length;
     }
 
-    private void RebuildResults(TerminalApp app, Visual? focusContext, string query)
+    private void FindMatches(string query)
     {
         var hasQuery = query.Length > 0;
-
-        _collectedCommands.Clear();
-        CommandQuery.Collect(app, focusContext, CommandPresentation.CommandPalette, _collectedCommands);
-
-        _results.Items.Clear();
         _matches.Clear();
 
         for (var i = 0; i < _collectedCommands.Count; i++)
@@ -571,12 +542,6 @@ public sealed partial class CommandPalette : Visual
             }
 
             _matches.Add((score, item));
-        }
-
-        if (_matches.Count == 0)
-        {
-            _results.SelectedIndex = 0;
-            return;
         }
 
         if (hasQuery)
@@ -602,13 +567,46 @@ public sealed partial class CommandPalette : Visual
                 return a.Command.Order.CompareTo(b.Command.Order);
             });
         }
+    }
 
-        for (var i = 0; i < _matches.Count; i++)
+    private void ShowMatches(bool keepsSelection)
+    {
+        var items = _results.Items;
+        var selectedIndex = _results.SelectedIndex;
+        var selected = keepsSelection && (uint)selectedIndex < (uint)items.Count ? items[selectedIndex].Command : null;
+        if (!AreMatchesShown())
         {
-            _results.Items.Add(_matches[i].Command);
+            items.Clear();
+            foreach (var (_, command) in _matches)
+            {
+                items.Add(command);
+            }
+        }
+        else if (selected is not null)
+        {
+            return;
         }
 
-        _results.SelectedIndex = 0;
+        _results.SelectedIndex = Math.Max(0, _matches.FindIndex(match => ReferenceEquals(match.Command.Command, selected)));
+    }
+
+    private bool AreMatchesShown()
+    {
+        var items = _results.Items;
+        if (items.Count != _matches.Count)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < items.Count; i++)
+        {
+            if (items[i] != _matches[i].Command)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private void InvokeIndex(int index)
