@@ -269,6 +269,24 @@ public sealed class PopupTests
     }
 
     [TestMethod]
+    public void Popup_Taller_Than_The_Screen_Keeps_Its_Size_While_Dragged()
+    {
+        using var app = new LayoutTestApp(new VStack(new TextBlock("background")), 80, 24);
+        var rows = new VStack(Enumerable.Range(0, 60).Select(static i => (Visual)new TextBlock($"popup row number {i:00}")).ToArray());
+        var popup = new Popup { IsDraggable = true, Content = new Border(rows) };
+        popup.Show();
+        app.Settle();
+        var start = popup.PopupRect;
+
+        app.SendMouse(TerminalMouseKind.Down, start.X + 2, start.Y);
+        for (var step = 1; step <= 5; step++)
+        {
+            app.SendMouse(TerminalMouseKind.Drag, start.X + 2 + step, start.Y);
+            Assert.AreEqual(new Rectangle(start.X + step, start.Y, start.Width, start.Height), popup.PopupRect);
+        }
+    }
+
+    [TestMethod]
     public void Popup_With_Large_Content_Scrolls_Vertically()
     {
         var root = new VStack();

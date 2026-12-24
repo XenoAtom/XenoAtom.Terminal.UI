@@ -45,6 +45,7 @@ public sealed partial class Popup : Visual, IModalVisual
     private readonly ScrollViewer _scrollViewer;
     private Rectangle _layoutSlot;
     private Rectangle _popupRect;
+    private Size _measuredContentSize;
     private Visual? _restoreFocusTarget;
     private bool _isOpen;
     private bool _dragging;
@@ -323,6 +324,10 @@ public sealed partial class Popup : Visual, IModalVisual
 
         _scrollViewer.Measure(new LayoutConstraints(0, constraints.MaxWidth, 0, constraints.MaxHeight));
 
+        // Arranging the scroll viewer measures the content again, without the width of the scroll bar, and overwrites its
+        // desired size. Arrange starts from this one, so that arranging again gives the same popup.
+        _measuredContentSize = content?.DesiredSize ?? default;
+
         return SizeHints.Flex(
             min: Size.Zero,
             natural: Size.Zero,
@@ -344,7 +349,7 @@ public sealed partial class Popup : Visual, IModalVisual
         var padding = style.Padding;
 
         var content = _content;
-        var contentDesired = content?.DesiredSize ?? default;
+        var contentDesired = _measuredContentSize;
 
         void RemeasureContentForPopupWidth(int popupWidth)
         {

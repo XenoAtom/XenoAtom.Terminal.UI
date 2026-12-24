@@ -47,9 +47,9 @@ Every phase: failing tests first, implementation, docs, Release build and full t
 
 ### Phase 1: changes of the tree request a layout
 
-- [ ] Bugs 4 and 5: `AttachChild`, `DetachChild`, computed properties and `RegisterDynamicUpdate` request a layout outside a pass
-- [ ] Bug 9: `Popup` keeps the content size that its Measure found
-- [ ] Test: every control arranged twice gives the same bounds
+- [x] Bugs 4 and 5: `AttachChild`, `DetachChild`, computed properties and `RegisterDynamicUpdate` request a layout outside a pass
+- [x] Bug 9: `Popup` keeps the content size that its Measure found
+- [x] Test: every control arranged twice gives the same bounds (`LayoutRepeatTests`)
 - [ ] Review
 
 ### Phase 2: stamps and the layout loop
