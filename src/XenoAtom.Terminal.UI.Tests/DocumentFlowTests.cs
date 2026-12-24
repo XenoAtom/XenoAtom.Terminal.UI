@@ -843,6 +843,23 @@ public sealed class DocumentFlowTests
     }
 
     [TestMethod]
+    public void DocumentFlow_Block_Can_Change_Its_Document_And_Scroll_When_It_Is_Attached()
+    {
+        var flow = new DocumentFlow { ItemPadding = Thickness.Zero, ItemSpacing = 0, FollowTail = false };
+        var document = new FlowDocument();
+        document.Add(new AttachedActionVisual(() =>
+        {
+            document.AddParagraph("next");
+            flow.ScrollToItem(0);
+        }));
+        flow.Items.Add(new DocumentFlowItem { Content = document });
+
+        using var app = new LayoutTestApp(flow);
+
+        Assert.AreEqual("next", app.Row(1));
+    }
+
+    [TestMethod]
     public void DocumentFlow_Selection_IsExclusive_Across_Paragraph_Blocks()
     {
         var flow = new DocumentFlow
@@ -1100,6 +1117,21 @@ public sealed class DocumentFlowTests
                 buffer.WriteText(rect.X, y, _text.AsSpan(), Style.None);
             }
         }
+    }
+
+    /// <summary>Runs an action the first time it is attached to an app.</summary>
+    private sealed class AttachedActionVisual(Action action) : Visual
+    {
+        private Action? _action = action;
+
+        protected override void OnAttachedToApp(TerminalApp app)
+        {
+            var run = _action;
+            _action = null;
+            run?.Invoke();
+        }
+
+        protected override SizeHints MeasureCore(in LayoutConstraints constraints) => SizeHints.Fixed(new Size(1, 1));
     }
 
     private sealed class AttachmentSensitiveHeightVisual : Visual

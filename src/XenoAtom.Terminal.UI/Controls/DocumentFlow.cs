@@ -668,7 +668,7 @@ public sealed partial class DocumentFlow : Visual, IScrollable
             // A realized block can have another height than the one measured before it was attached. Heights are compared for
             // one width only: a scroll viewer arranges its content with and without the width of its scroll bar, and wrapped
             // text has another height for each.
-            if (_extentHeightsByWidth[width] != _extentHeight)
+            if (!_extentHeightsByWidth.TryGetValue(width, out var measuredHeight) || measuredHeight != _extentHeight)
             {
                 _extentHeightsByWidth[width] = _extentHeight;
                 _extentHeightChanged.Raise();
