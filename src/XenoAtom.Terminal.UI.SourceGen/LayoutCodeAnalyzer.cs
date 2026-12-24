@@ -16,7 +16,8 @@ namespace XenoAtom.Terminal.UI.SourceGen;
 /// Finds, in the phases of a visual, the reads that make no dependency and the writes that are refused at run time.
 /// </summary>
 /// <remarks>
-/// Only the body of an override such as <c>MeasureCore</c> is analyzed, without the methods that it calls.
+/// Only the body of an override such as <c>MeasureCore</c> is analyzed, with the local functions that it calls but without the
+/// other methods. What is not certain is not reported.
 /// </remarks>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class LayoutCodeAnalyzer : DiagnosticAnalyzer
@@ -48,21 +49,23 @@ public sealed class LayoutCodeAnalyzer : DiagnosticAnalyzer
         context.RegisterCompilationStartAction(static start =>
         {
             if (start.Compilation.GetTypeByMetadataName(TerminalUiGenerator.VisualMetadataName) is { } visual
+                && start.Compilation.GetTypeByMetadataName("XenoAtom.Terminal.UI.IVisualElement") is { } visualElement
                 && start.Compilation.GetTypeByMetadataName(TerminalUiGenerator.BindableAttributeMetadataName) is { } bindable)
             {
-                start.RegisterOperationBlockAction(block => Analyze(block, visual, bindable));
+                var types = new FrameworkTypes(visual, visualElement, bindable);
+                start.RegisterOperationBlockAction(block => Analyze(block, types));
             }
         });
     }
 
-    private static void Analyze(OperationBlockAnalysisContext context, INamedTypeSymbol visual, INamedTypeSymbol bindable)
+    private static void Analyze(OperationBlockAnalysisContext context, FrameworkTypes types)
     {
-        if (context.OwningSymbol is not IMethodSymbol { IsOverride: true } method || !IsPhase(method, visual))
+        if (context.OwningSymbol is not IMethodSymbol { IsOverride: true } method || !IsPhase(method, types.Visual))
         {
             return;
         }
 
-        var walker = new PhaseWalker(bindable);
+        var walker = new PhaseWalker(types, context.OperationBlocks);
         foreach (var block in context.OperationBlocks)
         {
             walker.Visit(block);
@@ -71,7 +74,7 @@ public sealed class LayoutCodeAnalyzer : DiagnosticAnalyzer
         foreach (var (field, property) in walker.FieldReads)
         {
             // Read once through the property, it is a dependency.
-            if (!walker.Reads.Contains(property))
+            if (!walker.Reads.Contains(property.Name))
             {
                 context.ReportDiagnostic(Diagnostic.Create(BackingFieldRead, field.Syntax.GetLocation(), method.Name, property.Name, field.Field.Name));
             }
@@ -98,14 +101,73 @@ public sealed class LayoutCodeAnalyzer : DiagnosticAnalyzer
         return SymbolEqualityComparer.Default.Equals(method.ContainingType, visual);
     }
 
-    private sealed class PhaseWalker(INamedTypeSymbol bindable) : OperationWalker
+    private sealed class FrameworkTypes(INamedTypeSymbol visual, INamedTypeSymbol visualElement, INamedTypeSymbol bindable)
     {
-        // The properties of the visual itself that the phase has written so far: what it reads from them is its own.
-        private readonly HashSet<ISymbol> _writes = new(SymbolEqualityComparer.Default);
-        private bool _isReadTrackingSuppressed;
+        public INamedTypeSymbol Visual => visual;
 
-        /// <summary>Gets the tracked properties of the visual itself that the phase reads.</summary>
-        public HashSet<ISymbol> Reads { get; } = new(SymbolEqualityComparer.Default);
+        /// <summary>
+        /// Gets a value indicating whether a type is a part of the visual tree. A phase may read and write what it has created of it.
+        /// </summary>
+        public bool IsVisualElement(ITypeSymbol? type)
+            => type is not null && type.AllInterfaces.Contains(visualElement, SymbolEqualityComparer.Default);
+
+        /// <summary>
+        /// Gets a value indicating whether the reads of a property are tracked and its writes can be refused.
+        /// </summary>
+        public bool IsTracked(IPropertySymbol property, out bool allowsReadThenWrite)
+        {
+            allowsReadThenWrite = false;
+            foreach (var attribute in property.GetAttributes())
+            {
+                if (!SymbolEqualityComparer.Default.Equals(attribute.AttributeClass, bindable))
+                {
+                    continue;
+                }
+
+                allowsReadThenWrite = HasOption(attribute, "AllowReadThenWrite");
+
+                // Only the source of a property tells whether its accessors are written by hand, and then need not be tracked. The
+                // framework has no such property that others can write.
+                var isGenerated = property.IsPartialDefinition
+                                  || (property.OriginalDefinition.DeclaringSyntaxReferences.IsEmpty
+                                      && SymbolEqualityComparer.Default.Equals(property.ContainingAssembly, visual.ContainingAssembly));
+
+                // Replacing a child visual is never refused, and lays its parent out again whatever the parent has read.
+                return isGenerated && (HasOption(attribute, "NoVisualAttach") || !TerminalUiGenerator.IsVisualChildProperty(property, visual));
+            }
+
+            return false;
+        }
+
+        private static bool HasOption(AttributeData attribute, string name)
+            => attribute.NamedArguments.Any(argument => argument.Key == name && argument.Value.Value is true);
+    }
+
+    private sealed class PhaseWalker : OperationWalker
+    {
+        private readonly FrameworkTypes _types;
+        private readonly Dictionary<ISymbol, ILocalFunctionOperation> _localFunctions = new(SymbolEqualityComparer.Default);
+        private readonly HashSet<(ILocalFunctionOperation Function, bool IsTrackingSuppressed)> _calledFunctions = [];
+
+        // The members of the visual that the phase has set to a new object.
+        private readonly HashSet<ISymbol> _created = new(SymbolEqualityComparer.Default);
+
+        // The reads of properties of any object, in the order of their evaluation.
+        private readonly List<IPropertyReferenceOperation> _propertyReads = [];
+
+        private bool _isTrackingSuppressed;
+
+        public PhaseWalker(FrameworkTypes types, ImmutableArray<IOperation> blocks)
+        {
+            _types = types;
+            foreach (var function in blocks.SelectMany(static block => block.Descendants()).OfType<ILocalFunctionOperation>())
+            {
+                _localFunctions[function.Symbol] = function;
+            }
+        }
+
+        /// <summary>Gets the names of the properties of the visual itself that the phase depends on.</summary>
+        public HashSet<string> Reads { get; } = [];
 
         public List<(IFieldReferenceOperation Field, IPropertySymbol Property)> FieldReads { get; } = [];
 
@@ -116,36 +178,60 @@ public sealed class LayoutCodeAnalyzer : DiagnosticAnalyzer
         {
         }
 
+        // It runs where it is called.
+        public override void VisitLocalFunction(ILocalFunctionOperation operation)
+        {
+        }
+
         public override void VisitNameOf(INameOfOperation operation)
         {
         }
 
+        public override void VisitInvocation(IInvocationOperation operation)
+        {
+            base.VisitInvocation(operation);
+            if (_localFunctions.TryGetValue(operation.TargetMethod.OriginalDefinition, out var function))
+            {
+                if (_calledFunctions.Add((function, _isTrackingSuppressed)))
+                {
+                    Visit(function.Body);
+                }
+            }
+            else if (operation is { TargetMethod: { Name: "RegisterRead", ContainingType.Name: "BindingManager" }, Arguments.Length: 2 }
+                     && operation.Arguments[0].Value is IConversionOperation { Operand: IInstanceReferenceOperation }
+                     && operation.Arguments[1].Value is IConversionOperation { Operand: IMemberReferenceOperation accessor })
+            {
+                // Read by hand, as RegisterRead(this, Accessor.Count).
+                Reads.Add(accessor.Member.Name);
+            }
+        }
+
         public override void VisitUsing(IUsingOperation operation)
         {
-            var wasSuppressed = _isReadTrackingSuppressed;
-            _isReadTrackingSuppressed |= SuppressesReadTracking(operation.Resources);
+            Visit(operation.Resources);
+            var wasSuppressed = _isTrackingSuppressed;
+            _isTrackingSuppressed |= SuppressesTracking(operation.Resources);
             Visit(operation.Body);
-            _isReadTrackingSuppressed = wasSuppressed;
+            _isTrackingSuppressed = wasSuppressed;
         }
 
         public override void VisitBlock(IBlockOperation operation)
         {
             // A using declaration lasts until the end of its block.
-            var wasSuppressed = _isReadTrackingSuppressed;
+            var wasSuppressed = _isTrackingSuppressed;
             foreach (var child in operation.Operations)
             {
                 Visit(child);
-                _isReadTrackingSuppressed |= child is IUsingDeclarationOperation declaration && SuppressesReadTracking(declaration);
+                _isTrackingSuppressed |= child is IUsingDeclarationOperation declaration && SuppressesTracking(declaration);
             }
 
-            _isReadTrackingSuppressed = wasSuppressed;
+            _isTrackingSuppressed = wasSuppressed;
         }
 
         public override void VisitFieldReference(IFieldReferenceOperation operation)
         {
             base.VisitFieldReference(operation);
-            if (!_isReadTrackingSuppressed && operation.Instance is IInstanceReferenceOperation && IsRead(operation)
-                && GetPropertyOf(operation.Field) is { } property)
+            if (!_isTrackingSuppressed && IsThis(operation.Instance) && IsRead(operation) && GetPropertyOf(operation.Field) is { } property)
             {
                 FieldReads.Add((operation, property));
             }
@@ -154,55 +240,64 @@ public sealed class LayoutCodeAnalyzer : DiagnosticAnalyzer
         public override void VisitPropertyReference(IPropertyReferenceOperation operation)
         {
             base.VisitPropertyReference(operation);
-            if (!_isReadTrackingSuppressed && operation.Instance is IInstanceReferenceOperation && IsRead(operation))
+            if (_isTrackingSuppressed || !IsRead(operation))
             {
-                Reads.Add(operation.Property);
+                return;
+            }
+
+            _propertyReads.Add(operation);
+
+            // A pattern such as "this is { Count: > 0 }" does not tell here whose property it reads.
+            if (operation.Instance is IInstanceReferenceOperation { ReferenceKind: not InstanceReferenceKind.ImplicitReceiver })
+            {
+                Reads.Add(operation.Property.Name);
             }
         }
 
         public override void VisitSimpleAssignment(ISimpleAssignmentOperation operation)
         {
+            var readCount = _propertyReads.Count;
             base.VisitSimpleAssignment(operation);
-            VisitWrite(operation, operation.Target, readsTarget: operation.Value.DescendantsAndSelf().Any(value => IsSame(value, operation.Target)));
+            VisitWrite(operation, operation.Target, readsTarget: _propertyReads.Skip(readCount).Any(read => IsSame(read, operation.Target) && !IsAssignedAsIs(read)));
+
+            if (operation is { Target: IMemberReferenceOperation { Instance: var instance, Member: var member }, Value: IObjectCreationOperation } && IsThis(instance))
+            {
+                _created.Add(member);
+            }
         }
 
         public override void VisitIncrementOrDecrement(IIncrementOrDecrementOperation operation)
         {
             base.VisitIncrementOrDecrement(operation);
-            VisitWrite(operation, operation.Target, readsTarget: true);
+            VisitWrite(operation, operation.Target, readsTarget: !_isTrackingSuppressed);
         }
 
         public override void VisitCompoundAssignment(ICompoundAssignmentOperation operation)
         {
             base.VisitCompoundAssignment(operation);
-            VisitWrite(operation, operation.Target, readsTarget: true);
+            VisitWrite(operation, operation.Target, readsTarget: !_isTrackingSuppressed);
         }
 
         public override void VisitCoalesceAssignment(ICoalesceAssignmentOperation operation)
         {
             base.VisitCoalesceAssignment(operation);
-            VisitWrite(operation, operation.Target, readsTarget: true);
+            VisitWrite(operation, operation.Target, readsTarget: !_isTrackingSuppressed);
         }
 
         private void VisitWrite(IOperation operation, IOperation target, bool readsTarget)
         {
-            if (target is not IPropertyReferenceOperation { Property: var property, Instance: var instance })
-            {
-                return;
-            }
-
-            // A local variable may hold what the phase has just created, which it may set up as it likes.
-            if (readsTarget && !_isReadTrackingSuppressed && instance is not (null or ILocalReferenceOperation)
-                && !_writes.Contains(property) && IsTracked(property, out var allowsReadThenWrite) && !allowsReadThenWrite)
+            // An earlier write of the phase does not make the read its own: a write of the current value is none.
+            if (readsTarget && target is IPropertyReferenceOperation { Property: var property, Instance: { } instance } && !MayBeCreatedHere(instance)
+                && _types.IsTracked(property, out var allowsReadThenWrite) && !allowsReadThenWrite)
             {
                 ReadThenWrites.Add((operation, property));
             }
-
-            if (instance is IInstanceReferenceOperation)
-            {
-                _writes.Add(property);
-            }
         }
+
+        private bool MayBeCreatedHere(IOperation instance)
+            => _types.IsVisualElement(instance.Type)
+               && (instance is ILocalReferenceOperation or IObjectCreationOperation
+                   || (instance is IMemberReferenceOperation reference && _created.Contains(reference.Member)));
 
         /// <summary>
         /// Gets the property whose generated implementation stores its value in a field.
@@ -213,7 +308,7 @@ public sealed class LayoutCodeAnalyzer : DiagnosticAnalyzer
             {
                 if (member is IPropertySymbol { IsPartialDefinition: true } property
                     && field.Name == TerminalUiGenerator.GetBackingFieldName(property.Name)
-                    && IsTracked(property, out _))
+                    && _types.IsTracked(property, out _))
                 {
                     return property;
                 }
@@ -222,41 +317,51 @@ public sealed class LayoutCodeAnalyzer : DiagnosticAnalyzer
             return null;
         }
 
-        /// <summary>
-        /// Gets a value indicating whether the reads and the writes of a property are tracked.
-        /// </summary>
-        private bool IsTracked(IPropertySymbol property, out bool allowsReadThenWrite)
+        private static bool IsRead(IOperation reference)
         {
-            allowsReadThenWrite = false;
-            foreach (var attribute in property.GetAttributes())
+            // Every element of a tuple on the left of a deconstruction is written.
+            var target = reference;
+            while (target.Parent is ITupleOperation tuple)
             {
-                if (SymbolEqualityComparer.Default.Equals(attribute.AttributeClass, bindable))
-                {
-                    allowsReadThenWrite = attribute.NamedArguments.Any(static argument => argument is { Key: "AllowReadThenWrite", Value.Value: true });
-
-                    // A property with accessors written by hand need not be tracked, which only its source tells.
-                    return property.IsPartialDefinition || property.OriginalDefinition.DeclaringSyntaxReferences.IsEmpty;
-                }
+                target = tuple;
             }
 
-            return false;
-        }
-
-        private static bool IsRead(IOperation reference)
-            => reference.Parent switch
+            return target.Parent switch
             {
-                ISimpleAssignmentOperation assignment => assignment.Target != reference,
+                IAssignmentOperation assignment and (ISimpleAssignmentOperation or IDeconstructionAssignmentOperation) => assignment.Target != target,
                 IArgumentOperation argument => argument.Parameter is not { RefKind: RefKind.Ref or RefKind.Out },
                 _ => true,
             };
+        }
 
-        private static bool SuppressesReadTracking(IOperation resources)
-            => resources.DescendantsAndSelf().Any(static operation => operation is IInvocationOperation { TargetMethod.Name: "SuppressReadTracking" });
+        /// <summary>
+        /// Gets a value indicating whether a value that was read is only assigned back, as in <c>Count = isValid ? Count : 0</c>.
+        /// That changes nothing, and is not a write.
+        /// </summary>
+        private static bool IsAssignedAsIs(IOperation read)
+        {
+            while (read.Parent is IConditionalOperation conditional && conditional.Condition != read)
+            {
+                read = conditional;
+            }
+
+            return read.Parent is ISimpleAssignmentOperation;
+        }
+
+        private static bool SuppressesTracking(IOperation resources)
+            => resources.DescendantsAndSelf().Any(static operation => operation is IInvocationOperation
+            {
+                TargetMethod: { Name: "SuppressReadTracking" or "SuppressWriteTracking", ContainingType.Name: "BindingManager" },
+            });
+
+        // The receiver of an object initializer is an instance reference too.
+        private static bool IsThis(IOperation? instance) => instance is IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance };
 
         private static bool IsSame(IOperation? left, IOperation? right)
             => (left, right) switch
             {
-                (IInstanceReferenceOperation, IInstanceReferenceOperation) => true,
+                (IInstanceReferenceOperation, IInstanceReferenceOperation) => IsThis(left) && IsThis(right),
+                (ILocalReferenceOperation x, ILocalReferenceOperation y) => SymbolEqualityComparer.Default.Equals(x.Local, y.Local),
                 (IParameterReferenceOperation x, IParameterReferenceOperation y) => SymbolEqualityComparer.Default.Equals(x.Parameter, y.Parameter),
                 (IMemberReferenceOperation x, IMemberReferenceOperation y) => SymbolEqualityComparer.Default.Equals(x.Member, y.Member) && IsSame(x.Instance, y.Instance),
                 _ => false,

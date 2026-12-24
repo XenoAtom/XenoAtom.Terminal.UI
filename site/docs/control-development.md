@@ -53,17 +53,20 @@ The UI invalidation system relies on **tracking which bindable values were read*
 ### Always read bindable properties via the property, not the backing field
 Bad (bypasses tracking):
 ```csharp
-// _content is a field; reading it doesn't register a dependency.
-var content = _content;
+// _title is a field; reading it doesn't register a dependency.
+var title = _title;
 ```
 Good:
 ```csharp
-var content = Content;
+var title = Title;
 ```
 
 This rule applies across the entire codebase. If a control uses backing fields directly, it will not update correctly when values change.
 The analyzer reports such a read as `XATUI010`, and a read followed by a write of the same property, such as `Count++`, as `XATUI011`.
 It looks at the body of `PrepareChildren`, `MeasureCore`, `ArrangeCore` and `RenderOverride`, not at the methods that they call.
+
+A property that holds a child visual, such as `Header.Left`, is the exception. Replacing the child always lays the control out again,
+so `MeasureCore` and `ArrangeCore` can read its field. It then makes no dependency, so a child may replace another one while it is measured.
 
 ### Avoid manual "render requests"
 - Don't call `App?.RequestRender()` from bindable setters.

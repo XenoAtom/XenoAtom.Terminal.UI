@@ -160,6 +160,52 @@ public sealed class LayoutInvalidationTests
     }
 
     [TestMethod]
+    [DataRow(nameof(Header))]
+    [DataRow(nameof(Footer))]
+    [DataRow(nameof(StatusBar))]
+    public void ReplacingASlotWhileAnEarlierOneIsMeasured_DoesNotMeasureTheOldVisual(string control)
+    {
+        var old = new PlainModelVisual();
+        Visual bar;
+        switch (control)
+        {
+            case nameof(Header):
+                var header = new Header { Right = old };
+                header.Left = new ActingVisual(Phase.Measure, () => header.Right = new TextBlock("new")) { Enabled = true };
+                bar = header;
+                break;
+            case nameof(Footer):
+                var footer = new Footer { Right = old };
+                footer.Left = new ActingVisual(Phase.Measure, () => footer.Right = new TextBlock("new")) { Enabled = true };
+                bar = footer;
+                break;
+            default:
+                var status = new StatusBar { RightText = old };
+                status.LeftText = new ActingVisual(Phase.Measure, () => status.RightText = new TextBlock("new")) { Enabled = true };
+                bar = status;
+                break;
+        }
+
+        using var app = new LayoutTestApp(new VStack(bar));
+
+        Assert.EndsWith("new", app.Row(0));
+        Assert.AreEqual(0, old.MeasureCount);
+    }
+
+    [TestMethod]
+    public void ReplacingTheContentOfAPopupWhileItIsMeasured_ShowsTheNewVisual()
+    {
+        using var app = new LayoutTestApp(new TextBlock("base"));
+        var popup = new Popup();
+        popup.Content = new ActingVisual(Phase.Measure, () => popup.Content = new TextBlock("replacement")) { Enabled = true };
+
+        popup.Show();
+        app.Settle();
+
+        Assert.Contains("replacement", app.Screen);
+    }
+
+    [TestMethod]
     [DataRow(Phase.Measure)]
     [DataRow(Phase.Arrange)]
     public void RegisteringAnUpdateOfTheRunningVisual_LaysItOutAgain(Phase phase)
@@ -241,7 +287,13 @@ internal sealed class PlainModelVisual : Visual
 {
     public int Rows { get; set; } = 1;
 
-    protected override SizeHints MeasureCore(in LayoutConstraints constraints) => SizeHints.Fixed(new Size(3, Rows));
+    public int MeasureCount { get; private set; }
+
+    protected override SizeHints MeasureCore(in LayoutConstraints constraints)
+    {
+        MeasureCount++;
+        return SizeHints.Fixed(new Size(3, Rows));
+    }
 }
 
 /// <summary>

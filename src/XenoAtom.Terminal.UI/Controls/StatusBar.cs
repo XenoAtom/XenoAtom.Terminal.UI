@@ -77,12 +77,10 @@ public sealed partial class StatusBar : Visual
     protected override SizeHints MeasureCore(in LayoutConstraints constraints)
     {
         var labelConstraints = new LayoutConstraints(0, LayoutConstants.Infinite, 0, 1);
-        var left = LeftText;
-        var right = RightText;
-        left?.Measure(labelConstraints);
-        right?.Measure(labelConstraints);
+        _leftText?.Measure(labelConstraints);
+        _rightText?.Measure(labelConstraints);
 
-        var requiredWidth = (left?.DesiredSize.Width ?? 0) + (right?.DesiredSize.Width ?? 0);
+        var requiredWidth = (_leftText?.DesiredSize.Width ?? 0) + (_rightText?.DesiredSize.Width ?? 0);
         var natural = constraints.Clamp(new Size(requiredWidth, 1));
         return SizeHints.FlexX(min: new Size(0, 1), natural: natural, growX: 1, shrinkX: 1);
     }
@@ -90,17 +88,17 @@ public sealed partial class StatusBar : Visual
     /// <inheritdoc />
     protected override void ArrangeCore(in Rectangle finalRect)
     {
-        if (LeftText is { } left)
+        if (_leftText is not null)
         {
-            var w = Math.Min(finalRect.Width, left.DesiredSize.Width);
-            left.Arrange(new Rectangle(finalRect.X, finalRect.Y, w, 1));
+            var w = Math.Min(finalRect.Width, _leftText.DesiredSize.Width);
+            _leftText.Arrange(new Rectangle(finalRect.X, finalRect.Y, w, 1));
         }
 
-        if (RightText is { } right)
+        if (_rightText is not null)
         {
-            var w = Math.Min(finalRect.Width, right.DesiredSize.Width);
+            var w = Math.Min(finalRect.Width, _rightText.DesiredSize.Width);
             var x = finalRect.X + Math.Max(0, finalRect.Width - w);
-            right.Arrange(new Rectangle(x, finalRect.Y, w, 1));
+            _rightText.Arrange(new Rectangle(x, finalRect.Y, w, 1));
         }
     }
 

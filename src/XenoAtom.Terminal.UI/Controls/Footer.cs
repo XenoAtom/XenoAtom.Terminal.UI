@@ -85,19 +85,16 @@ public sealed partial class Footer : Visual
     protected override SizeHints MeasureCore(in LayoutConstraints constraints)
     {
         var labelConstraints = new LayoutConstraints(0, LayoutConstants.Infinite, 0, 1);
-        var left = Left;
-        var center = Center;
-        var right = Right;
-        left?.Measure(labelConstraints);
-        center?.Measure(labelConstraints);
-        right?.Measure(labelConstraints);
+        _left?.Measure(labelConstraints);
+        _center?.Measure(labelConstraints);
+        _right?.Measure(labelConstraints);
 
-        var leftW = left?.DesiredSize.Width ?? 0;
-        var centerW = center?.DesiredSize.Width ?? 0;
-        var rightW = right?.DesiredSize.Width ?? 0;
+        var leftW = _left?.DesiredSize.Width ?? 0;
+        var centerW = _center?.DesiredSize.Width ?? 0;
+        var rightW = _right?.DesiredSize.Width ?? 0;
 
         var requiredWidth = leftW + rightW;
-        if (center is not null)
+        if (_center is not null)
         {
             requiredWidth = Math.Max(requiredWidth, leftW + centerW + rightW);
         }
@@ -109,9 +106,9 @@ public sealed partial class Footer : Visual
     /// <inheritdoc />
     protected override void ArrangeCore(in Rectangle finalRect)
     {
-        var left = Left;
-        var center = Center;
-        var right = Right;
+        var left = _left;
+        var center = _center;
+        var right = _right;
 
         var leftW = left is null ? 0 : Math.Min(finalRect.Width, left.DesiredSize.Width);
         var rightW = right is null ? 0 : Math.Min(finalRect.Width, right.DesiredSize.Width);

@@ -316,7 +316,9 @@ public sealed partial class TerminalUiGenerator : IIncrementalGenerator
             var containingTypeDisplayName = containingType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
             var noVisualAttach = GetBindableOption(context.SemanticModel.Compilation, propertySymbol, "NoVisualAttach");
             var allowReadThenWrite = GetBindableOption(context.SemanticModel.Compilation, propertySymbol, "AllowReadThenWrite");
-            var isVisualChildProperty = !noVisualAttach && ComputeIsVisualChildProperty(context.SemanticModel.Compilation, containingType, propertySymbol.Type);
+            var isVisualChildProperty = !noVisualAttach
+                                        && context.SemanticModel.Compilation.GetTypeByMetadataName(VisualMetadataName) is { } visualType
+                                        && TerminalUiGenerator.IsVisualChildProperty(propertySymbol, visualType);
             var isVisual = InheritsFromVisual(context.SemanticModel.Compilation, containingType);
 
             // Fluent extension methods live in a separate static class and can only assign bindable properties that have
@@ -430,17 +432,6 @@ public sealed partial class TerminalUiGenerator : IIncrementalGenerator
         }
 
         
-        private static bool ComputeIsVisualChildProperty(Compilation compilation, INamedTypeSymbol containingType, ITypeSymbol propertyType)
-        {
-            var visualType = compilation.GetTypeByMetadataName(VisualMetadataName);
-            if (visualType is null)
-            {
-                return false;
-            }
-
-            return IsOrInheritsFrom(containingType, visualType) && IsOrInheritsFrom(propertyType, visualType);
-        }
-
         private static bool GetBindableOption(Compilation compilation, IPropertySymbol propertySymbol, string name)
         {
             var bindableAttribute = compilation.GetTypeByMetadataName(BindableAttributeMetadataName);
@@ -537,6 +528,13 @@ public sealed partial class TerminalUiGenerator : IIncrementalGenerator
     /// Gets the name of the generated field that holds the value of a bindable property.
     /// </summary>
     internal static string GetBackingFieldName(string propertyName) => "_" + ToLowerCamel(propertyName);
+
+    /// <summary>
+    /// Gets a value indicating whether the generated setter of a property attaches its value as a child, unless the property sets
+    /// <c>NoVisualAttach</c>.
+    /// </summary>
+    internal static bool IsVisualChildProperty(IPropertySymbol property, INamedTypeSymbol visualType)
+        => IsOrInheritsFrom(property.ContainingType, visualType) && IsOrInheritsFrom(property.Type, visualType);
 
     private static bool InheritsFromVisual(Compilation compilation, INamedTypeSymbol type)
     {
