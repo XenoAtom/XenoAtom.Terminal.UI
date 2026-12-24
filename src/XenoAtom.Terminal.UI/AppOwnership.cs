@@ -164,9 +164,8 @@ internal sealed class AppOwnership(TerminalApp app)
     {
         lock (_lock)
         {
-            // Code of the user must not run under the lock: a visual can implement the interface again.
-            var elementApp = element is Visual visual ? visual.App : ((IVisualElement)element).App;
-            if (ReferenceEquals(elementApp, app)
+            // Not through IVisualElement.App, which a derived class can implement again: no code of the user may run under the lock.
+            if (ReferenceEquals(element.FindNearest<Visual>()?.App, app)
                 || (element.LastRun != 0 && element.LastRun == _bindingManager?.CurrentRun)
                 || _objects.ContainsKey(element)
                 || HoldsPart(element))

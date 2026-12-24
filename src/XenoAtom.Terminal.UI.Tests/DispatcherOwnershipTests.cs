@@ -466,6 +466,53 @@ public sealed class DispatcherOwnershipTests
     }
 
     [TestMethod]
+    public void TwoApps_ThatExchangeElements_DoNotBlockEachOther()
+    {
+        const int rounds = 2000;
+        var offered = new (TextBlock Control, ScrollModel Scroll)[2];
+        using var barrier = new Barrier(2);
+        TestThreads.RunConcurrently(2, index =>
+        {
+            var control = new TextBlock("moved");
+            var own = (Control: control, Scroll: new ScrollModel(control));
+            var node = new TreeNode("node");
+            var host = new VStack();
+            try
+            {
+                // The app follows a node, so that it has to look for the control that holds it.
+                using var app = new LayoutTestApp(new VStack(new TextBlock(() => $"{node.IsExpanded}"), new TreeView { Roots = { node } }, host));
+                for (var i = 0; i < rounds; i++)
+                {
+                    host.Children.Add(own.Control);
+                    Assert.AreSame(app.App.Dispatcher, own.Control.OwnerDispatcher);
+                    host.Children.Remove(own.Control);
+                    offered[index] = own;
+
+                    // Both apps read the element of the other one at the same time, and so ask for it.
+                    Assert.IsTrue(barrier.SignalAndWait(TestThreads.Timeout));
+                    own = offered[1 - index];
+                    using (BindingManager.Current.StartTracking())
+                    {
+                        _ = own.Scroll.OffsetY;
+                    }
+
+                    if (i % 100 == 0)
+                    {
+                        app.Settle();
+                    }
+
+                    Assert.IsTrue(barrier.SignalAndWait(TestThreads.Timeout));
+                }
+            }
+            catch
+            {
+                barrier.RemoveParticipant();
+                throw;
+            }
+        });
+    }
+
+    [TestMethod]
     public void RemovedElements_TakenByAnotherThread_DoNotEachLookAtAllThatIsRead()
     {
         const int count = 200;

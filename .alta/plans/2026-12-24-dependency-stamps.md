@@ -108,7 +108,7 @@ Every phase: failing tests first, implementation, docs, Release build and full t
 - [ ] Release build and full tests, `lunet build`
 - [x] Screenshots exported and inspected: only `codeeditor.png` changes, its status bar now shows the whole column
 - [x] All demo pages arranged twice and laid out from scratch: 231 cases, nothing moves
-- [x] Timings compared with `97e9499`, one step of 2,000 rows, median: `TreeView` 7.8 to 2.1 ms, `VStack` 4.9 to 1.6 ms, a line added to a log 5.2 to 2.6 ms. `DocumentFlow` takes 7 to 13% more in four measurements (6.4 to 7.0 ms in the last one), the others are within the spread between runs or a few percent slower
+- [x] Timings compared with `97e9499`, one step of 2,000 rows, median: `TreeView` 7.7 to 2.2 ms, `VStack` 4.8 to 1.6 ms, a line added to a log 5.2 to 2.6 ms. `DocumentFlow` takes 7 to 13% more in five measurements (6.3 to 7.0 ms in the last one), the others are within the spread between runs or a few percent slower
 - [ ] Tasks `c32r` and `mswb` completed
 
 ## Decisions
@@ -152,4 +152,5 @@ Every phase: failing tests first, implementation, docs, Release build and full t
 - Last check, `b2581c7` to `8c6255b`: 10 findings, two of them older. All fixed in the commits that follow. An element was also tied to the thread of an app for as long as the app ran, once something in it had read the element. Now it is free when nothing depends on it, so that a menu that was open, or a panel with its own labels, can move to another app.
 - Its fixes, `1ba537f` to `5e679f8`: 3 findings, all about when an element is free. Fixed in `a907567`: the app looks for the readers when something leaves, and never while a run goes on.
 - That fix, `a907567`: 3 findings, one of them older. To look for the readers at every removal was quadratic. Fixed in `0e97c71`: nothing is looked for until another thread uses the element.
-- That fix, `0e97c71`: 4 findings. The question of the other thread and the changes by the app were not coordinated, and the cost had moved to the other thread. Fixed in the commit that follows, in the class `AppOwnership`.
+- That fix, `0e97c71`: 4 findings. The question of the other thread and the changes by the app were not coordinated, and the cost had moved to the other thread. Fixed in `f82c231`, in the class `AppOwnership`.
+- That fix, `f82c231`: not reviewed. The safety filter of the reviewer's provider stopped the request, taking it for a cybersecurity matter. It had stopped the first request for `0e97c71` too, and let a reworded one through. Checked by tests instead: the four findings, an app that attaches a control while another thread asks for it, and two apps that take controls from each other at the same time.
