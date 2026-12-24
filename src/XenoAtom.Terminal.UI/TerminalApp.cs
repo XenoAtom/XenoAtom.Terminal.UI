@@ -196,9 +196,10 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
     private readonly BindingDependencyIndex _renderIndex = new();
     private readonly BindingDependencyIndex _graphicsRenderIndex = new();
 
-    // What belongs to this app only as long as a visual depends on it: removed visuals, and what was read before it was attached.
-    private readonly HashSet<DispatcherObject> _objectsKeptWhileRead = new(ReferenceEqualityComparer.Instance);
-    private bool _isReleaseDeferred;
+    private readonly OutsideDependencies _outsideDependencies = new();
+
+    // The binding manager of the thread this app runs on.
+    private BindingManager? _bindingManager;
 
     TerminalApp? IVisualElement.App => this;
     internal DebugOverlayMetrics? DebugOverlayMetrics => _debugOverlayMetrics;
@@ -1249,6 +1250,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
 
         // The app runs on the calling thread: attach this thread's dispatcher and take ownership of it until EndRunCore.
         var dispatcher = Dispatcher.Current;
+        _bindingManager = BindingManager.Current;
         dispatcher.BindToCurrentThread(this);
         SetDispatcher(dispatcher);
 
@@ -2143,102 +2145,42 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
             DependencyKind.GraphicsRender => _graphicsRenderIndex,
             _ => throw new ArgumentOutOfRangeException(nameof(kind)),
         };
-        index.UpdateBindingReadsForVisual(visual, reads);
 
         List<ITrackedElement>? outsideElements = null;
         foreach (var binding in reads)
         {
             // A part of a visual, such as its scroll model or a node of a tree, is no dispatcher object: it belongs to the thread of
-            // the visual.
-            if (binding.Owner is IVisualElement and ITrackedElement element
-                && !ReferenceEquals(element, visual)
-                && !ReferenceEquals(element, this)
-                && element.FindNearest<DispatcherObject>() is { } owner
-                && !ReferenceEquals(owner, visual)
-                && IsReadFromOutside(element, visual, kind))
+            // the visual. One that has not been put in a visual yet is remembered as well.
+            if (binding.Owner is not IVisualElement
+                || binding.Owner is not ITrackedElement element
+                || ReferenceEquals(element, visual)
+                || ReferenceEquals(element, this))
             {
+                continue;
+            }
+
+            var owner = element.FindNearest<DispatcherObject>();
+            if (!ReferenceEquals(owner, visual) && IsReadFromOutside(element, visual, kind))
+            {
+                if (OwnerDispatcher is { } dispatcher)
+                {
+                    owner?.AcquireDispatcher(dispatcher);
+                }
+
                 (outsideElements ??= []).Add(element);
-
-                // An attached visual is kept when it is detached. An item, such as the one of a chart, leaves without notice.
-                if (owner is not Visual { App: not null })
-                {
-                    KeepWhileRead(owner);
-                }
             }
         }
 
-        if (index.SetOutsideElements(visual, outsideElements))
-        {
-            ReleaseUnreadObjects();
-        }
+        _outsideDependencies.Set(visual, kind, outsideElements);
+        index.UpdateBindingReadsForVisual(visual, reads);
     }
 
     /// <summary>
-    /// Makes an object that is not attached, or no longer, belong to this app until no visual depends on it, so that no other thread
-    /// changes it unnoticed.
+    /// Gets a value indicating whether this app still needs an object that is not in its tree: a visual depends on the object, or the
+    /// run in progress has read or removed it, and its reads are only known when it ends. Any thread can call this method.
     /// </summary>
-    internal void KeepWhileRead(DispatcherObject element)
-    {
-        if (OwnerDispatcher is not { } dispatcher)
-        {
-            return;
-        }
-
-        element.AcquireDispatcher(dispatcher);
-        if (_objectsKeptWhileRead.Add(element) && BindingManager.Current.IsTracking)
-        {
-            // The visual that reads it may leave before its run ends, and never be known to depend on it.
-            ReleaseUnreadObjects();
-        }
-    }
-
-    /// <summary>
-    /// Frees the objects that no visual depends on any more.
-    /// </summary>
-    internal void ReleaseUnreadObjects()
-    {
-        if (_objectsKeptWhileRead.Count == 0 || _isReleaseDeferred)
-        {
-            return;
-        }
-
-        if (BindingManager.Current.IsTracking)
-        {
-            // What the current run has read is known when it ends.
-            _isReleaseDeferred = true;
-            BindingManager.Current.RunAfterTracking(() =>
-            {
-                _isReleaseDeferred = false;
-                ReleaseUnreadObjects();
-            });
-            return;
-        }
-
-        HashSet<DispatcherObject>? readObjects = null;
-        if (OwnerDispatcher is { } dispatcher)
-        {
-            _dynamicUpdateIndex.CollectOutsideOwners(ref readObjects);
-            _prepareChildrenIndex.CollectOutsideOwners(ref readObjects);
-            _measureIndex.CollectOutsideOwners(ref readObjects);
-            _arrangeIndex.CollectOutsideOwners(ref readObjects);
-            _renderIndex.CollectOutsideOwners(ref readObjects);
-            _graphicsRenderIndex.CollectOutsideOwners(ref readObjects);
-            readObjects?.IntersectWith(_objectsKeptWhileRead);
-            foreach (var element in _objectsKeptWhileRead)
-            {
-                if (readObjects?.Contains(element) != true)
-                {
-                    element.ReleaseDispatcher(dispatcher);
-                }
-            }
-        }
-
-        _objectsKeptWhileRead.Clear();
-        if (readObjects is not null)
-        {
-            _objectsKeptWhileRead.UnionWith(readObjects);
-        }
-    }
+    internal bool DependsOn(DispatcherObject element)
+        => (element.LastRun != 0 && element.LastRun == _bindingManager?.CurrentRun) || _outsideDependencies.Contains(element);
 
     /// <summary>
     /// Gets a value indicating whether a visual still depends on an element after the element has left the tree.
@@ -2264,6 +2206,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
         _arrangeIndex.Remove(visual);
         _renderIndex.Remove(visual);
         _graphicsRenderIndex.Remove(visual);
+        _outsideDependencies.Remove(visual);
     }
 
     private void ProcessBindingWrites()
@@ -4502,7 +4445,6 @@ internal sealed class BindingDependencyIndex
 {
     private readonly Dictionary<Binding, HashSet<Visual>> _bindingToVisuals = new(BindingReferenceComparer.Instance);
     private readonly Dictionary<Visual, HashSet<Binding>> _visualToBindings = new();
-    private Dictionary<Visual, List<ITrackedElement>>? _outsideElements;
 
     public void UpdateBindingReadsForVisual(Visual visual, IReadOnlyCollection<Binding> reads)
     {
@@ -4581,44 +4523,6 @@ internal sealed class BindingDependencyIndex
         }
 
         _visualToBindings.Remove(visual);
-        SetOutsideElements(visual, null);
-    }
-
-    /// <summary>
-    /// Sets the elements outside of the tree of a visual that the visual depends on.
-    /// </summary>
-    /// <returns><see langword="true"/> when there were others before.</returns>
-    public bool SetOutsideElements(Visual visual, List<ITrackedElement>? elements)
-    {
-        var hadElements = _outsideElements?.Remove(visual) == true;
-        if (elements is not null)
-        {
-            (_outsideElements ??= []).Add(visual, elements);
-        }
-
-        return hadElements;
-    }
-
-    /// <summary>
-    /// Adds the objects that the elements of <see cref="SetOutsideElements"/> belong to now: a part of a control can have moved.
-    /// </summary>
-    public void CollectOutsideOwners(ref HashSet<DispatcherObject>? owners)
-    {
-        if (_outsideElements is null)
-        {
-            return;
-        }
-
-        foreach (var elements in _outsideElements.Values)
-        {
-            foreach (var element in elements)
-            {
-                if (element.FindNearest<DispatcherObject>() is { } owner)
-                {
-                    (owners ??= new(ReferenceEqualityComparer.Instance)).Add(owner);
-                }
-            }
-        }
     }
 
     public bool TryGetVisuals(Binding binding, out HashSet<Visual> visuals)

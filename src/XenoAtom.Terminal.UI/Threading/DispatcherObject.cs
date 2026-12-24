@@ -59,6 +59,9 @@ public abstract class DispatcherObject : ITrackedElement
     {
         get
         {
+            // Frees an object that its app does not need any more.
+            CheckAccess();
+
             var dispatcher = OwnerDispatcher;
             if (ReferenceEquals(dispatcher, VisualElementOwner.Dispatcher))
             {
@@ -93,9 +96,10 @@ public abstract class DispatcherObject : ITrackedElement
     }
 
     /// <summary>
-    /// Gets a value indicating whether a run has read this object before it was attached.
+    /// Gets or sets the <see cref="BindingManager.CurrentRun"/> that has last read this object while it was not attached, or that has
+    /// detached it.
     /// </summary>
-    internal bool HasBeenReadUnattached { get; set; }
+    internal int LastRun { get; set; }
 
     /// <summary>
     /// Gets or sets a value indicating whether another value has been bound to one of this object.
@@ -148,41 +152,39 @@ public abstract class DispatcherObject : ITrackedElement
     {
         if (!ReferenceEquals(_dispatcher, dispatcher.CurrentOwnership))
         {
-            // Forgets an app that has stopped, so that this one can take its place.
+            // Forgets an app that does not need this object any more, or that has stopped, so that the new one can take its place.
+            VerifyAccess();
             _ = OwnerDispatcher;
             TryAcquireDispatcher(dispatcher);
         }
     }
 
-    /// <summary>
-    /// Frees this object from the app that it belongs to, unless it is attached. An item of a control follows the control again.
-    /// </summary>
-    internal void ReleaseDispatcher(Dispatcher dispatcher)
-    {
-        if (_followsOwnerVisual || this is not IVisualElement { App: not null })
-        {
-            Interlocked.CompareExchange(ref _dispatcher, Unowned, dispatcher.CurrentOwnership);
-        }
-    }
-
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private bool CheckAccessFromOtherThread(Dispatcher.Ownership dispatcher)
+    private bool CheckAccessFromOtherThread(Dispatcher.Ownership ownership)
     {
-        if (ReferenceEquals(dispatcher, VisualElementOwner))
+        if (ReferenceEquals(ownership, VisualElementOwner))
         {
             var owner = GetVisualElementDispatcher();
             return owner is null || owner.ThreadId == Environment.CurrentManagedThreadId || !owner.IsRunning;
         }
 
-        if (dispatcher.IsRunning)
+        if (IsNeededBy(ownership))
         {
             return false;
         }
 
-        // The owning app is no longer running: drop the stale owner so that the next app using this object can acquire it.
-        Interlocked.CompareExchange(ref _dispatcher, Unowned, dispatcher);
-        return !_followsOwnerVisual || CheckAccessFromOtherThread(VisualElementOwner);
+        // Drops the owner, so that the next app using this object can acquire it. An item of a control follows the control again.
+        Interlocked.CompareExchange(ref _dispatcher, Unowned, ownership);
+        return CheckAccess();
     }
+
+    /// <summary>
+    /// Gets a value indicating whether the app that owns this object still runs, and has a visual element in its tree or depends on it.
+    /// </summary>
+    private bool IsNeededBy(Dispatcher.Ownership ownership)
+        => ownership.Dispatcher.AttachedApp is { } app
+           && ownership.IsRunning
+           && (this is not IVisualElement element || ReferenceEquals(element.App, app) || app.DependsOn(this));
 
     private Dispatcher? GetVisualElementDispatcher() => (this as IVisualElement)?.App?.OwnerDispatcher;
 }

@@ -64,6 +64,9 @@ public sealed class BindingManager
 
     private long _clock;
 
+    private int _lastRun;
+    private int _currentRun;
+
     private int _suppressWriteTrackingCount;
 
     // The bound value that is being synchronized with its source.
@@ -100,6 +103,11 @@ public sealed class BindingManager
         hasOnlyMissedLists = false;
         return _clock;
     }
+
+    /// <summary>
+    /// Gets the number of the outermost tracking scope that is active, or 0 when there is none. Any thread can read it.
+    /// </summary>
+    internal int CurrentRun => Volatile.Read(ref _currentRun);
 
     /// <summary>
     /// Gets a value indicating whether a dependency-tracking scope is currently active.
@@ -279,6 +287,11 @@ public sealed class BindingManager
         current.Name = name;
         current.Next = previous;
         _tracking = current;
+        if (previous is null)
+        {
+            Volatile.Write(ref _currentRun, ++_lastRun);
+        }
+
         return new TrackingSession(current);
     }
 
@@ -346,6 +359,7 @@ public sealed class BindingManager
 
         if (_tracking is null)
         {
+            Volatile.Write(ref _currentRun, 0);
             FlushDeferredActions();
         }
     }
@@ -512,10 +526,10 @@ public sealed class BindingManager
             return;
         }
 
-        element.HasBeenReadUnattached = true;
-        if (tracking.Visual is not { App: null })
+        element.LastRun = CurrentRun;
+        if (tracking.Visual is not { App: null } && Threading.Dispatcher.Current is { IsRunning: true } dispatcher)
         {
-            Threading.Dispatcher.Current.AttachedApp?.KeepWhileRead(element);
+            element.AcquireDispatcher(dispatcher);
         }
     }
 
@@ -591,7 +605,7 @@ public sealed class BindingManager
     /// <remarks>
     /// This is a quick filter: almost every write of such an element concerns no run, because the element is being built.
     /// </remarks>
-    internal static bool MayHaveBeenRead(object element) => element is not Visual { HasBeenAttached: false, HasBeenReadUnattached: false };
+    internal static bool MayHaveBeenRead(object element) => element is not Visual { HasBeenAttached: false, LastRun: 0 };
 
     /// <summary>
     /// Gets a value indicating whether an active tracking scope has read a value.

@@ -5,6 +5,7 @@
 using XenoAtom.Terminal.Backends;
 using XenoAtom.Terminal.UI.Controls;
 using XenoAtom.Terminal.UI.Hosting;
+using XenoAtom.Terminal.UI.Scrolling;
 using XenoAtom.Terminal.UI.Threading;
 
 namespace XenoAtom.Terminal.UI.Tests;
@@ -343,6 +344,105 @@ public sealed class DispatcherOwnershipTests
             using var next = new LayoutTestApp(first);
             Assert.Contains("first", next.Screen);
         });
+    }
+
+    [TestMethod]
+    public void RemovedElement_TakenDuringARunThatDoesNotReadIt_IsFree()
+    {
+        var control = new TextBlock("before");
+        var host = new VStack(control);
+        var isStarted = new State<bool>(false);
+        var label = new TextBlock("none").Update(visual =>
+        {
+            if (isStarted.Value)
+            {
+                TestThreads.Run(() => control.Text = "after");
+                visual.Text = "done";
+            }
+        });
+        using var app = new LayoutTestApp(new VStack(label, host));
+        host.Children.Remove(control);
+        app.Settle();
+
+        isStarted.Value = true;
+        app.Settle();
+
+        Assert.AreEqual("done", app.Row(0));
+        Assert.AreEqual("after", control.Text);
+    }
+
+    [TestMethod]
+    public void RemovedElement_ThatIsFree_HasTheDispatcherOfTheCallingThread()
+    {
+        var control = new TextBlock("control");
+        var read = new TextBlock("read");
+        var host = new VStack(control, read);
+        using var app = new LayoutTestApp(new VStack(new TextBlock(() => read.Text!), host));
+        var dispatcher = app.App.Dispatcher;
+        host.Children.Clear();
+        app.Settle();
+
+        TestThreads.Run(() =>
+        {
+            Assert.AreSame(dispatcher, read.Dispatcher);
+            Assert.AreSame(Dispatcher.Current, control.Dispatcher);
+        });
+    }
+
+    [TestMethod]
+    public void RemovingElements_ThatDependOnOthers_DoesNotLookAtAllOfThem()
+    {
+        const int count = 2000;
+        var sources = Enumerable.Range(0, count).Select(i => new TextBlock($"{i}")).ToArray();
+        var rows = new VStack();
+        foreach (var source in sources)
+        {
+            rows.Children.Add(new TextBlock(() => source.Text!));
+        }
+
+        using var app = new LayoutTestApp(rows);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        rows.Children.Clear();
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.IsLessThan(500L * count, allocated);
+        app.Settle();
+        TestThreads.Run(() =>
+        {
+            foreach (var source in sources)
+            {
+                source.Text = "after";
+            }
+        });
+    }
+
+    [TestMethod]
+    [DataRow("scroll model")]
+    [DataRow("node")]
+    public void PartOfAnElementOfAnApp_CannotBeReadByAnother(string part)
+    {
+        var owner = new TextBlock("owner");
+        var scroll = new ScrollModel(owner);
+        var node = new TreeNode("node");
+        using var app = new LayoutTestApp(new VStack(owner, new TreeView { Roots = { node } }));
+
+        TestThreads.Run(() => Assert.Throws<InvalidOperationException>(
+            () => new LayoutTestApp(new TextBlock(() => part == "node" ? $"{node.IsExpanded}" : $"{scroll.OffsetY}"))));
+    }
+
+    [TestMethod]
+    public void RemovedElement_WithAPartReadBeforeItWasPlaced_StillBelongsToTheApp()
+    {
+        var node = new TreeNode("node");
+        var host = new VStack();
+        using var app = new LayoutTestApp(new VStack(new TextBlock(() => $"{node.IsExpanded}"), host));
+        var tree = new TreeView { Roots = { node } };
+        host.Children.Add(tree);
+        app.Settle();
+        host.Children.Remove(tree);
+        app.Settle();
+
+        TestThreads.Run(() => Assert.Throws<InvalidOperationException>(() => new LayoutTestApp(tree)));
     }
 
     [TestMethod]

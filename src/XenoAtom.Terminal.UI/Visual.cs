@@ -961,15 +961,11 @@ public abstract partial class Visual : DispatcherObject, IVisualElement, ITracke
 
     internal void DetachFromApp()
     {
-        if (App is { } app)
+        if (App is not { } app)
         {
-            DetachFromApp(app);
-            app.ReleaseUnreadObjects();
+            return;
         }
-    }
 
-    private void DetachFromApp(TerminalApp app)
-    {
         using (BindingManager.Current.SuppressReadTracking())
         {
             // Remove the focus from an element that has been detached
@@ -988,7 +984,7 @@ public abstract partial class Visual : DispatcherObject, IVisualElement, ITracke
                 var child = GetChild(i);
                 if (child.App is not null)
                 {
-                    child.DetachFromApp(app);
+                    child.DetachFromApp();
                 }
             }
 
@@ -1016,8 +1012,9 @@ public abstract partial class Visual : DispatcherObject, IVisualElement, ITracke
 
             app.UnregisterDependencies(this);
 
+            // The visual still belongs to the app. Another thread that uses it frees it, unless something in the app depends on it.
+            LastRun = BindingManager.Current.CurrentRun;
             App = null;
-            app.KeepWhileRead(this);
 
             OnDetachedFromApp(app);
         }
