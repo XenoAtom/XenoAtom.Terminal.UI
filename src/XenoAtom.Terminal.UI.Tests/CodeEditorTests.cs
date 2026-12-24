@@ -109,6 +109,22 @@ public sealed class CodeEditorTests
     }
 
     [TestMethod]
+    public void CodeEditor_NotifyLineVisualChanged_Measures_The_Visual_Again()
+    {
+        var visual = new PlainModelVisual();
+        var editor = new CodeEditor("alpha\nbeta\ngamma") { MinHeight = 6, MaxHeight = 6 };
+        editor.SetLineVisual(0, visual);
+        using var app = new LayoutTestApp(new VStack(editor));
+        Assert.AreEqual(4, editor.Scroll.ExtentHeight);
+
+        visual.Rows = 3;
+        editor.NotifyLineVisualChanged(0);
+        app.Settle();
+
+        Assert.AreEqual(6, editor.Scroll.ExtentHeight);
+    }
+
+    [TestMethod]
     public void CodeEditor_LineVisual_Can_Be_Scrolled_Independently_Of_Text_Rows()
     {
         var editor = new CodeEditor("alpha\nbeta\ngamma")

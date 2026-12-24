@@ -865,6 +865,7 @@ public sealed partial class CodeEditor : TextEditorBase, ITextEditorLineExtraRow
         }
 
         entry.LastMeasuredWidth = -1;
+        entry.Visual.InvalidateMeasure();
         InvalidateLineVisualRows();
     }
 
@@ -1350,7 +1351,7 @@ public sealed partial class CodeEditor : TextEditorBase, ITextEditorLineExtraRow
         _lineVisualRowsVersion = unchecked(_lineVisualRowsVersion + 1);
         _lineVisualPrefixRowsDirty = true;
         BuildVisibleLines();
-        MarkMeasureDirty();
+        InvalidateMeasure();
     }
 
     private bool MeasureLineVisualRows(int availableWidth)
