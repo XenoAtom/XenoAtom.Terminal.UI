@@ -229,6 +229,9 @@ public sealed class BindingManager
         var current = NewTrackingContext();
         current.Name = name;
         current.Next = previous;
+
+        // Reads are suppressed for the scope that asks for it. A phase of a visual that it runs has dependencies of its own.
+        current.OuterReadSuppressions = Interlocked.Exchange(ref _suppressReadTrackingCount, 0);
         _tracking = current;
         return new TrackingSession(current);
     }
@@ -290,6 +293,7 @@ public sealed class BindingManager
             return;
         }
         var previous = context.Next;
+        Volatile.Write(ref _suppressReadTrackingCount, context.OuterReadSuppressions);
         context.Reset();
         context.Next = _freeList;
         _freeList = context;
@@ -321,6 +325,10 @@ public sealed class BindingManager
     /// <summary>
     /// Suppresses dependency read tracking for the duration of the session.
     /// </summary>
+    /// <remarks>
+    /// This concerns the running tracking scope and the outer ones. A scope that starts meanwhile, such as the measure of a visual,
+    /// tracks its own reads.
+    /// </remarks>
     /// <returns>A disposable session that restores read tracking on dispose.</returns>
     public SuppressReadTrackingSession SuppressReadTracking()
     {
@@ -725,6 +733,9 @@ public sealed class BindingManager
         public Visual? Visual { get; set; }
 
         public TerminalApp.DependencyKind Phase { get; set; }
+
+        /// <summary>Gets or sets the number of sessions that suppressed reads when this scope started.</summary>
+        public int OuterReadSuppressions { get; set; }
 
         public IReadOnlySet<Binding> Reads => _reads;
 

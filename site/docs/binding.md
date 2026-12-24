@@ -80,7 +80,8 @@ To read one value without a dependency, use `Peek()` on its `State<T>` or `Bindi
 
 > [!IMPORTANT]
 > A scope affects **all** bindable reads or writes within it, those of the controls you call included. Keep it small and always use
-> `using` so that tracking is restored.
+> `using` so that tracking is restored. Only the reads of a visual that is measured, arranged or updated within the scope are still
+> recorded, for that visual.
 
 `BindingManager.Current` is the binding manager of the calling thread: each thread has its own, so tracking scopes,
 suppression scopes, `RunAfterTracking`, `ValueChanged` and `EnableDependencyLoopCheck` only apply to the thread they are used on

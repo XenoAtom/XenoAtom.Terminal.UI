@@ -715,6 +715,35 @@ public sealed class LayoutSettleTests
         Assert.AreEqual(10, grid.Scroll.ExtentHeight);
     }
 
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void BlockMeasuredByAScrollToItsItem_StillFollowsItsText(bool computed)
+    {
+        var text = new State<string>("before");
+        var block = new TextBlock("original");
+        var flow = new DocumentFlow { FollowTail = false };
+        flow.Items.Add(new DocumentFlowItem { Content = new FlowDocument().Add(block) });
+        using var app = new LayoutTestApp(flow, 32, 8);
+        if (computed)
+        {
+            block.Text(() => text.Value);
+        }
+        else
+        {
+            block.Update(target => target.Text = text.Value);
+        }
+
+        flow.ItemSpacing++;
+        flow.ScrollToItem(0);
+        app.Settle();
+        Assert.Contains("before", app.Screen);
+
+        text.Value = "after";
+        app.Settle();
+        Assert.Contains("after", app.Screen);
+    }
+
     private static DataGridListDocument<State<string>> CreateDocument(int count)
     {
         var document = new DataGridListDocument<State<string>>();

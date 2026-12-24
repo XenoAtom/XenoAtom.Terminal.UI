@@ -253,6 +253,29 @@ public sealed class BindingManagerTrackingTests
         Assert.AreEqual(1, state.Value);
     }
 
+    [TestMethod]
+    public void ScopeOpenedUnderSuppression_TracksItsOwnReads()
+    {
+        // As when a command, which its caller does not want to depend on, measures a visual.
+        var manager = BindingManager.Current;
+        var state = new State<int>(0);
+        using var outer = manager.StartTracking("outer");
+        using (manager.SuppressReadTracking())
+        {
+            using (var inner = manager.StartTracking("inner"))
+            {
+                _ = state.Value;
+                Assert.Contains((Binding)state, inner.Reads);
+            }
+
+            _ = state.Value;
+        }
+
+        Assert.IsEmpty(outer.Reads);
+        _ = state.Value;
+        Assert.Contains((Binding)state, outer.Reads);
+    }
+
     /// <summary>A source that keeps its value itself.</summary>
     private sealed class CorrectedValue
     {
