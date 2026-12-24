@@ -33,7 +33,8 @@ public sealed partial class ScrollViewer : Visual
     private bool _showHorizontalBar;
     private bool _showVerticalBar;
     private ScrollBarStyle? _internalScrollBarStyle;
-    private bool _syncingOffsets;
+    private int _appliedVerticalBarValue;
+    private int _appliedHorizontalBarValue;
     private int _oldHorizontalOffsetForEvent;
     private int _oldVerticalOffsetForEvent;
 
@@ -263,17 +264,19 @@ public sealed partial class ScrollViewer : Visual
 
     partial void OnVerticalOffsetChanged(int value)
     {
-        if (!_syncingOffsets && VerticalScrollEnabled && _contentScrollModel is not null)
+        var oldValue = _oldVerticalOffsetForEvent;
+        if (VerticalScrollEnabled && _contentScrollModel is not null)
         {
             _contentScrollModel.SetOffset(_contentScrollModel.Peek().OffsetX, value);
         }
 
-        if (_oldVerticalOffsetForEvent != value)
+        // A handler of the content may have scrolled again. The event of that change has been raised.
+        if (oldValue != value && _verticalOffset == value)
         {
             RaiseEvent(OffsetChangedEvent, new ScrollValueChangedEventArgs
             {
                 Orientation = Orientation.Vertical,
-                OldValue = _oldVerticalOffsetForEvent,
+                OldValue = oldValue,
                 NewValue = value,
             });
         }
@@ -281,17 +284,19 @@ public sealed partial class ScrollViewer : Visual
 
     partial void OnHorizontalOffsetChanged(int value)
     {
-        if (!_syncingOffsets && HorizontalScrollEnabled && _contentScrollModel is not null)
+        var oldValue = _oldHorizontalOffsetForEvent;
+        if (HorizontalScrollEnabled && _contentScrollModel is not null)
         {
             _contentScrollModel.SetOffset(value, _contentScrollModel.Peek().OffsetY);
         }
 
-        if (_oldHorizontalOffsetForEvent != value)
+        // A handler of the content may have scrolled again. The event of that change has been raised.
+        if (oldValue != value && _horizontalOffset == value)
         {
             RaiseEvent(OffsetChangedEvent, new ScrollValueChangedEventArgs
             {
                 Orientation = Orientation.Horizontal,
-                OldValue = _oldHorizontalOffsetForEvent,
+                OldValue = oldValue,
                 NewValue = value,
             });
         }
@@ -450,17 +455,18 @@ public sealed partial class ScrollViewer : Visual
             var maxVerticalOffset = Math.Max(0, extentHeight - modelViewportHeight);
             var maxHorizontalOffset = Math.Max(0, extentWidth - modelViewportWidth);
 
-            v = verticalScrollEnabled ? Math.Clamp(scrollModel.OffsetY, 0, maxVerticalOffset) : 0;
-            hOffset = horizontalScrollEnabled ? Math.Clamp(scrollModel.OffsetX, 0, maxHorizontalOffset) : 0;
-            scrollModel.SetOffset(hOffset, v);
-            SetOffsets(hOffset, v);
+            // Read both, also for a disabled axis: the content must not scroll along it.
+            (hOffset, v) = (scrollModel.OffsetX, scrollModel.OffsetY);
+            scrollModel.SetOffset(horizontalScrollEnabled ? hOffset : 0, verticalScrollEnabled ? v : 0);
+            (hOffset, v) = (scrollModel.OffsetX, scrollModel.OffsetY);
+            CorrectOffsets(hOffset, v);
 
             _verticalBar.Minimum = 0;
             _verticalBar.Maximum = maxVerticalOffset;
             _verticalBar.ViewportSize = modelViewportHeight;
             if (!_verticalBar.IsDragging)
             {
-                SetBarValue(_verticalBar, v);
+                _verticalBar.Value = _appliedVerticalBarValue = v;
             }
             _verticalBar.IsVisible = _showVerticalBar;
 
@@ -469,7 +475,7 @@ public sealed partial class ScrollViewer : Visual
             _horizontalBar.ViewportSize = modelViewportWidth;
             if (!_horizontalBar.IsDragging)
             {
-                SetBarValue(_horizontalBar, hOffset);
+                _horizontalBar.Value = _appliedHorizontalBarValue = hOffset;
             }
             _horizontalBar.IsVisible = _showHorizontalBar;
         }
@@ -556,18 +562,18 @@ public sealed partial class ScrollViewer : Visual
 
             v = verticalScrollEnabled ? Math.Clamp(VerticalOffset, 0, maxVerticalOffset) : 0;
             hOffset = horizontalScrollEnabled ? Math.Clamp(HorizontalOffset, 0, maxHorizontalOffset) : 0;
-            SetOffsets(hOffset, v);
+            CorrectOffsets(hOffset, v);
 
             _verticalBar.Minimum = 0;
             _verticalBar.Maximum = maxVerticalOffset;
             _verticalBar.ViewportSize = contentViewportHeight;
-            SetBarValue(_verticalBar, v);
+            _verticalBar.Value = _appliedVerticalBarValue = v;
             _verticalBar.IsVisible = _showVerticalBar;
 
             _horizontalBar.Minimum = 0;
             _horizontalBar.Maximum = maxHorizontalOffset;
             _horizontalBar.ViewportSize = contentViewportWidth;
-            SetBarValue(_horizontalBar, hOffset);
+            _horizontalBar.Value = _appliedHorizontalBarValue = hOffset;
             _horizontalBar.IsVisible = _showHorizontalBar;
 
             var contentArrangeWidth = needsHorizontalScroll ? extentWidth : contentViewportWidth;
@@ -790,52 +796,60 @@ public sealed partial class ScrollViewer : Visual
         if (_contentScrollModel is not null)
         {
             _contentScrollModel.Changed += _contentScrollModelChanged;
+
+            // The offsets of the content replace those of the viewer. The preparation of the viewer does not depend on them.
+            using (BindingManager.Current.SuppressReadTracking())
+            {
+                var scroll = _contentScrollModel.Peek();
+                CorrectOffsets(HorizontalScrollEnabled ? scroll.OffsetX : 0, VerticalScrollEnabled ? scroll.OffsetY : 0);
+            }
         }
     }
 
     private void OnContentScrollModelChanged()
     {
-        // Keep ScrollViewer offsets in sync with content-owned scroll models (e.g. TextArea).
-        // This is required even without an attached TerminalApp (unit tests can call SetOffset directly).
-        if (_contentScrollModel is { } scrollModel)
+        if (_contentScrollModel is not { } scrollModel)
         {
-            SetOffsets(HorizontalScrollEnabled ? scrollModel.OffsetX : 0, VerticalScrollEnabled ? scrollModel.OffsetY : 0);
+            return;
         }
+
+        // A handler of the first change may scroll again: each offset is read when it is its turn.
+        HorizontalOffset = HorizontalScrollEnabled ? scrollModel.Peek().OffsetX : 0;
+        VerticalOffset = VerticalScrollEnabled ? scrollModel.Peek().OffsetY : 0;
     }
 
     private void OnVerticalBarValueChanged(object? sender, ScrollValueChangedEventArgs e)
     {
-        _ = sender;
-        if (_syncingOffsets)
+        if (TakeBarValue(_verticalBar, ref _appliedVerticalBarValue))
         {
-            return;
+            VerticalOffset = _appliedVerticalBarValue;
         }
-
-        VerticalOffset = e.NewValue;
     }
 
     private void OnHorizontalBarValueChanged(object? sender, ScrollValueChangedEventArgs e)
     {
-        _ = sender;
-        if (_syncingOffsets)
+        if (TakeBarValue(_horizontalBar, ref _appliedHorizontalBarValue))
         {
-            return;
+            HorizontalOffset = _appliedHorizontalBarValue;
         }
-
-        HorizontalOffset = e.NewValue;
     }
 
-    private void SetBarValue(ScrollBar bar, int value)
+    /// <summary>
+    /// Takes the value of a bar that the user has moved.
+    /// </summary>
+    /// <remarks>
+    /// A bar that is given a value while the viewer is arranged raises its event after the layout. The offset may have changed since.
+    /// </remarks>
+    /// <returns><see langword="false"/> when the bar has the value that the viewer gave it.</returns>
+    private static bool TakeBarValue(ScrollBar bar, ref int appliedValue)
     {
-        _syncingOffsets = true;
-        try
+        if (bar.Value == appliedValue)
         {
-            bar.Value = value;
+            return false;
         }
-        finally
-        {
-            _syncingOffsets = false;
-        }
+
+        appliedValue = bar.Value;
+        return true;
     }
 
     private void ApplyOffsetIfChanged(int oldValue, int newValue, Action<ScrollViewer, int> applyValue)
@@ -849,30 +863,40 @@ public sealed partial class ScrollViewer : Visual
     }
 
     /// <summary>
-    /// Sets the offsets to those of the content, without scrolling it.
+    /// Sets the offsets to those that the content is arranged with.
     /// </summary>
-    private void SetOffsets(int horizontalOffset, int verticalOffset)
+    private void CorrectOffsets(int horizontalOffset, int verticalOffset)
     {
-        var (currentHorizontalOffset, currentVerticalOffset) = (HorizontalOffset, VerticalOffset);
-        if (currentHorizontalOffset == horizontalOffset && currentVerticalOffset == verticalOffset)
+        CorrectOffset(Accessor.HorizontalOffset, !_horizontalOffsetBound.IsEmpty, horizontalOffset);
+        CorrectOffset(Accessor.VerticalOffset, !_verticalOffsetBound.IsEmpty, verticalOffset);
+    }
+
+    private void CorrectOffset(BindingAccessor<int> accessor, bool isBound, int corrected)
+    {
+        var offset = new Binding<int>(this, accessor);
+        var current = offset.GetValue();
+        if (current == corrected)
         {
             return;
         }
 
-        _syncingOffsets = true;
-        try
+        if (!isBound && !BindingManager.HasBoundValues(this, accessor))
         {
-            HorizontalOffset = horizontalOffset;
-            VerticalOffset = verticalOffset;
-        }
-        finally
-        {
-            _syncingOffsets = false;
+            offset.SetValue(corrected);
+
+            // This arrange goes on with the new value: it has not missed the write.
+            _ = offset.GetValue();
+            return;
         }
 
-        // An arrange goes on with the new values: it has not missed this write.
-        _ = HorizontalOffset;
-        _ = VerticalOffset;
+        // The value belongs to someone else as well, who may have read it in this layout. Its write repeats the layout.
+        BindingManager.Current.RunAfterTracking(() =>
+        {
+            if (offset.GetValue() == current)
+            {
+                offset.SetValue(corrected);
+            }
+        });
     }
 
     private sealed partial class ContentViewportHost : Visual

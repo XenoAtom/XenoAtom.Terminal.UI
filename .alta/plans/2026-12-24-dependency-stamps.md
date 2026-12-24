@@ -128,8 +128,9 @@ Every phase: failing tests first, implementation, docs, Release build and full t
 - An element that something else in the app has read keeps belonging to the thread of the app after it is removed.
 - An element that a run has read before it was attached may be written by that run. The run is out of date and runs again.
 - A visual that changes its own children while it is measured or arranged lays them out itself. Any other change of the tree during a pass repeats the pass.
-
-- `ScrollViewer` writes its offsets while it is arranged, no longer after the pass. When `VerticalOffset` is bound to a state that the arrange of a parent has read, that write is refused, as any other.
+- `ScrollViewer` corrects its offsets while it is arranged, no longer after the pass. Only an offset that is bound, in either direction, is corrected after the pass: something else may have read it, and that write would be refused.
+- Reads are suppressed for the scope that asks for it. A phase of a visual that runs meanwhile tracks its own reads.
+- Listeners of a filtered `DataGrid` view are told after the pass, because they are code of the user.
 - The state of a control that a selection, a search or a caret holds is tracked, so that other visuals can show it. The selection of a text is a bindable tuple; caches use a `LayoutTrigger`.
 - A command that an update may call, such as `AppendLine`, does not make the update depend on what the command itself reads.
 - The analyzer looks at the body of a phase only. It reports what throws or is lost for certain, not every possible case.
@@ -140,4 +141,5 @@ Every phase: failing tests first, implementation, docs, Release build and full t
 - Phase 1, `bdf3b61` and `1282f1c`: 5 findings and one older gap (`CodeEditor.NotifyLineVisualChanged`), all fixed in phase 2.
 - Phase 2, `328ca60` to `efc3cc0`: 12 findings, all fixed in `f111f24` to `b84d52f`.
 - Phase 3, `5ea0db4`: 12 findings. 11 fixed in commits of their own. Not taken: number 12, an element that a run creates, attaches and then reads. It was followed before, and controls rely on it.
+- Phase 4, `1af197c` to `cecddf9`: 14 findings. 13 fixed in commits of their own. Number 12, the cost of a visual, is reduced for tracked writes only: to build one takes about 30 ns and 80 bytes more than on `97e9499`, out of 10 to 13 µs with its first layout.
 

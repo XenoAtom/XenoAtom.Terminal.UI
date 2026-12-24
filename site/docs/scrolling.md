@@ -70,6 +70,17 @@ only then. A control can set the viewport and the extent in `Arrange`, then read
 
 Methods such as `SetOffset`, `ScrollBy` and `ScrollToMakeVisible` do not make the caller depend on the current offsets.
 
+### Offsets of a ScrollViewer
+
+`HorizontalOffset` and `VerticalOffset` follow the `ScrollModel` of a content that has one. When the content is set, its offsets
+replace those of the viewer.
+
+An offset out of range is corrected when the viewer is arranged. The offset of an axis that is disabled is 0, also in the model of the
+content.
+
+An offset that is bound to another value, or that another value is bound to, is corrected after that layout pass, and the layout
+runs again when something has read the old value. A value that has changed in between is kept.
+
 ## Implementing a custom scrollable control
 
 At a high level:

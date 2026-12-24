@@ -162,10 +162,12 @@ public sealed partial class ScrollModel : IVisualElement, ITrackedElement
             return;
         }
 
+        // Only a value that is bound to the version can refuse the change. Nothing has changed then.
+        var manager = BindingManager.Current;
         Owner.VerifyAccess();
+        manager.VerifyWrite(this, __Version__BindingAccessor.Instance);
         _state = next;
 
-        var manager = BindingManager.Current;
         Notify(manager, OffsetXAccessor, previous.OffsetX, next.OffsetX);
         Notify(manager, OffsetYAccessor, previous.OffsetY, next.OffsetY);
         Notify(manager, ViewportWidthAccessor, previous.ViewportWidth, next.ViewportWidth);

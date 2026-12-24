@@ -130,6 +130,50 @@ public sealed class ScrollModelTests
         Assert.AreEqual("7", app.Row(0));
     }
 
+    [TestMethod]
+    public void ChangeOnAnotherThread_AfterTheOwnerLeftTheApp_IsRefused()
+    {
+        var owner = new TextBlock("owner");
+        var scroll = CreateScrollModel(owner);
+        var parent = new VStack(owner);
+        using var app = new LayoutTestApp(new VStack(new TextBlock(() => $"{scroll.OffsetY}"), parent));
+        parent.Children.Remove(owner);
+        app.Settle();
+
+        TestThreads.Run(() => Assert.Throws<InvalidOperationException>(() => scroll.SetOffset(0, 7)));
+
+        Assert.AreEqual(0, scroll.OffsetY);
+        scroll.SetOffset(0, 7);
+        app.Settle();
+        Assert.AreEqual("7", app.Row(0));
+    }
+
+    [TestMethod]
+    public void ChangeRefusedByAValueBoundToTheVersion_IsRefusedAsAWhole()
+    {
+        var owner = new TextBlock("owner");
+        var scroll = CreateScrollModel(owner);
+        var version = new State<int>(-1);
+        version.BindValue(((ScrollModel.IBindings)scroll).Version);
+        using var app = new LayoutTestApp(owner);
+        var changes = 0;
+        scroll.Changed += () => changes++;
+        using (BindingManager.Current.StartTracking())
+        {
+            _ = version.Value;
+            Assert.Throws<InvalidOperationException>(() => scroll.SetOffset(0, 4));
+        }
+
+        Assert.AreEqual(0, scroll.OffsetY);
+        Assert.AreEqual(version.Value, scroll.Version);
+
+        scroll.SetOffset(0, 4);
+
+        Assert.AreEqual(4, scroll.OffsetY);
+        Assert.AreEqual(version.Value, scroll.Version);
+        Assert.AreEqual(1, changes);
+    }
+
     private static ScrollModel CreateScrollModel(Visual owner)
     {
         var scroll = new ScrollModel(owner);
