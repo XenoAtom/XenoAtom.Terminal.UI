@@ -314,6 +314,54 @@ public sealed class BindingManagerTrackingTests
         Assert.Contains((Binding)state, outer.Reads);
     }
 
+    [TestMethod]
+    public void SuppressionsOfNestedScopes_CanEndInAnyOrder()
+    {
+        var manager = BindingManager.Current;
+        var state = new State<int>(0);
+        using var outer = manager.StartTracking("outer");
+        var outerSuppression = manager.SuppressReadTracking();
+        using (var inner = manager.StartTracking("inner"))
+        {
+            using (manager.SuppressReadTracking())
+            {
+                outerSuppression.Dispose();
+                _ = state.Value;
+                Assert.IsEmpty(inner.Reads);
+            }
+
+            _ = state.Value;
+            Assert.Contains((Binding)state, inner.Reads);
+        }
+
+        Assert.IsEmpty(outer.Reads);
+        _ = state.Value;
+        Assert.Contains((Binding)state, outer.Reads);
+    }
+
+    [TestMethod]
+    public void SuppressionThatEndsAfterItsScope_DoesNotConcernTheNextOne()
+    {
+        var manager = BindingManager.Current;
+        var state = new State<int>(0);
+        BindingManager.SuppressReadTrackingSession late;
+        using (manager.StartTracking("first"))
+        {
+            late = manager.SuppressReadTracking();
+        }
+
+        using var next = manager.StartTracking("next");
+        using (manager.SuppressReadTracking())
+        {
+            late.Dispose();
+            _ = state.Value;
+            Assert.IsEmpty(next.Reads);
+        }
+
+        _ = state.Value;
+        Assert.Contains((Binding)state, next.Reads);
+    }
+
     /// <summary>A source that keeps its value itself.</summary>
     private sealed class CorrectedValue
     {

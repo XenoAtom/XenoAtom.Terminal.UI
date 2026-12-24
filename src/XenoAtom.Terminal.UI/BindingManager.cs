@@ -64,7 +64,6 @@ public sealed class BindingManager
 
     private long _clock;
 
-    private int _suppressReadTrackingCount;
     private int _suppressWriteTrackingCount;
 
     // The bound value that is being synchronized with its source.
@@ -276,9 +275,6 @@ public sealed class BindingManager
         var current = NewTrackingContext();
         current.Name = name;
         current.Next = previous;
-
-        // Reads are suppressed for the scope that asks for it. A phase of a visual that it runs has dependencies of its own.
-        current.OuterReadSuppressions = Interlocked.Exchange(ref _suppressReadTrackingCount, 0);
         _tracking = current;
         return new TrackingSession(current);
     }
@@ -340,7 +336,6 @@ public sealed class BindingManager
             return;
         }
         var previous = context.Next;
-        Volatile.Write(ref _suppressReadTrackingCount, context.OuterReadSuppressions);
         context.Reset();
         context.Next = _freeList;
         _freeList = context;
@@ -373,15 +368,11 @@ public sealed class BindingManager
     /// Suppresses dependency read tracking for the duration of the session.
     /// </summary>
     /// <remarks>
-    /// This concerns the running tracking scope and the outer ones. A scope that starts meanwhile, such as the measure of a visual,
-    /// tracks its own reads.
+    /// This concerns the tracking scope that is running. A scope that starts meanwhile, such as the measure of a visual, tracks its
+    /// own reads.
     /// </remarks>
     /// <returns>A disposable session that restores read tracking on dispose.</returns>
-    public SuppressReadTrackingSession SuppressReadTracking()
-    {
-        Interlocked.Increment(ref _suppressReadTrackingCount);
-        return new SuppressReadTrackingSession(this);
-    }
+    public SuppressReadTrackingSession SuppressReadTracking() => new(_tracking);
 
     /// <summary>
     /// Enables or disables dependency read tracking.
@@ -395,11 +386,11 @@ public sealed class BindingManager
     {
         if (readTracking)
         {
-            ReleaseSuppression(ref _suppressReadTrackingCount);
+            _tracking?.ResumeReads();
         }
         else
         {
-            Interlocked.Increment(ref _suppressReadTrackingCount);
+            _tracking?.SuppressReads();
         }
     }
 
@@ -422,22 +413,24 @@ public sealed class BindingManager
     /// </summary>
     public readonly struct SuppressReadTrackingSession : IDisposable
     {
-        private readonly BindingManager? _manager;
+        private readonly TrackingContext? _context;
+        private readonly int _generation;
 
-        internal SuppressReadTrackingSession(BindingManager manager)
+        internal SuppressReadTrackingSession(object? context)
         {
-            _manager = manager;
+            _context = (TrackingContext?)context;
+            _context?.SuppressReads();
+            _generation = _context?.Generation ?? 0;
         }
 
         /// <inheritdoc/>
         public void Dispose()
         {
-            if (_manager is null)
+            // The context serves another scope once its own has ended.
+            if (_context is not null && _context.Generation == _generation)
             {
-                return;
+                _context.ResumeReads();
             }
-
-            ReleaseSuppression(ref _manager._suppressReadTrackingCount);
         }
     }
 
@@ -466,7 +459,7 @@ public sealed class BindingManager
                 return;
             }
 
-            ReleaseSuppression(ref _manager._suppressWriteTrackingCount);
+            _manager.ReleaseWriteSuppression();
         }
     }
 
@@ -481,13 +474,8 @@ public sealed class BindingManager
         var dispatcherObject = owner as Threading.DispatcherObject;
         dispatcherObject?.VerifyAccess();
 
-        if (Volatile.Read(ref _suppressReadTrackingCount) > 0)
-        {
-            return;
-        }
-
         var tracking = _tracking;
-        if (tracking is null)
+        if (tracking is null || tracking.AreReadsSuppressed)
         {
             return;
         }
@@ -674,17 +662,17 @@ public sealed class BindingManager
         }
     }
 
-    private static void ReleaseSuppression(ref int counter)
+    private void ReleaseWriteSuppression()
     {
         while (true)
         {
-            var current = Volatile.Read(ref counter);
+            var current = Volatile.Read(ref _suppressWriteTrackingCount);
             if (current <= 0)
             {
                 return;
             }
 
-            if (Interlocked.CompareExchange(ref counter, current - 1, current) == current)
+            if (Interlocked.CompareExchange(ref _suppressWriteTrackingCount, current - 1, current) == current)
             {
                 return;
             }
@@ -770,6 +758,8 @@ public sealed class BindingManager
         // The writes that made a read of this scope out of date.
         private Dictionary<Binding, MissedWrite>? _missedWrites;
 
+        private int _readSuppressions;
+
         public TrackingContext(BindingManager owner)
         {
             Owner = owner;
@@ -786,8 +776,10 @@ public sealed class BindingManager
 
         public TerminalApp.DependencyKind Phase { get; set; }
 
-        /// <summary>Gets or sets the number of sessions that suppressed reads when this scope started.</summary>
-        public int OuterReadSuppressions { get; set; }
+        /// <summary>Gets a number that changes when this context, which is used again, starts to serve another scope.</summary>
+        public int Generation { get; private set; }
+
+        public bool AreReadsSuppressed => _readSuppressions != 0;
 
         public IReadOnlySet<Binding> Reads => _reads;
 
@@ -806,6 +798,18 @@ public sealed class BindingManager
             _placedElements?.Clear();
             _creationScope = default;
             _missedWrites?.Clear();
+            _readSuppressions = 0;
+            Generation++;
+        }
+
+        public void SuppressReads() => _readSuppressions++;
+
+        public void ResumeReads()
+        {
+            if (_readSuppressions > 0)
+            {
+                _readSuppressions--;
+            }
         }
 
         public long GetRunStamp(out bool hasOnlyMissedLists)
