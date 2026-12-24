@@ -67,6 +67,7 @@ It looks at the body of `PrepareChildren`, `MeasureCore`, `ArrangeCore` and `Ren
 
 A property that holds a child visual, such as `Header.Left`, is the exception. Replacing the child always lays the control out again,
 so `MeasureCore` and `ArrangeCore` can read its field. It then makes no dependency, so a child may replace another one while it is measured.
+`PrepareChildren` has to read the property: it does not run again when a child is replaced.
 
 ### Avoid manual "render requests"
 - Don't call `App?.RequestRender()` from bindable setters.

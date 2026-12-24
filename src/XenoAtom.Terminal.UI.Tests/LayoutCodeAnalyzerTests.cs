@@ -25,6 +25,9 @@ public sealed class LayoutCodeAnalyzerTests
     [DataRow("using (BindingManager.Current.SuppressReadTracking()) { _ = Count; } return SizeHints.Fixed(new Size(_count, 1));")]
     [DataRow("using (Open(_count)) { } return default;")]
     [DataRow("(_plain, _) = (_count, 1); return default;")]
+    [DataRow("using (BindingManager.Current.SuppressWriteTracking()) { _plain = _count; } return default;")]
+    [DataRow("using (BindingManager.Current.SuppressReadTracking()) { BindingManager.Current.RegisterRead(this, Accessor.Count); } _plain = _count; return default;")]
+    [DataRow("BindingManager.Current.RegisterRead(_child, TextBlock.Accessor.Text); _plain = _count; return default;")]
     public async Task BackingFieldReadInMeasure_IsReported(string body) => await VerifyMeasureAsync(body, BackingFieldRead);
 
     [TestMethod]
@@ -34,6 +37,10 @@ public sealed class LayoutCodeAnalyzerTests
     [DataRow("_plain = _plain + 1; return default;")]
     [DataRow("(_count, _plain) = (1, 2); return default;")]
     [DataRow("BindingManager.Current.RegisterRead(this, Accessor.Count); _plain = _count; return default;")]
+    [DataRow("BindingManager.Current.RegisterRead(accessor: Accessor.Count, owner: this); _plain = _count; return default;")]
+    [DataRow("using (BindingManager.Current.SuppressWriteTracking()) { _ = Count; } _plain = _count; return default;")]
+    [DataRow("foreach (var value in Read()) { _plain = value + _count; } return default; IEnumerable<int> Read() { yield return Count; }")]
+    [DataRow("_ = Read(); return default; IEnumerable<int> Read() { yield return _count; }")]
     [DataRow("if (this is { Count: > 0 }) { _plain = _count; } return default;")]
     [DataRow("_slot?.Measure(constraints); return default;")]
     [DataRow("_ = nameof(_count); return default;")]
@@ -51,6 +58,7 @@ public sealed class LayoutCodeAnalyzerTests
     [DataRow("Count = Math.Clamp(Count, 0, 10);")]
     [DataRow("Count = Count > 5 ? 5 : Count;")]
     [DataRow("Title = Title ?? \"none\";")]
+    [DataRow("Count = (_plain = Count) + 1;")]
     [DataRow("Count = 1; Count++;")]
     [DataRow("if (IsEnabled) { Count = 2; } else { Count++; }")]
     [DataRow("_child = new TextBlock { MinWidth = 3 }; MinWidth++;")]
@@ -66,6 +74,9 @@ public sealed class LayoutCodeAnalyzerTests
     [DataRow("Offset = Math.Clamp(Offset, 0, 10);")]
     [DataRow("Count = _state.Value;")]
     [DataRow("Count = IsEnabled ? Count : 0;")]
+    [DataRow("Count = _plain = Count;")]
+    [DataRow("int Read() => Count; Count = Read();")]
+    [DataRow("IEnumerable<int> Read() { yield return Count++; } _ = Read();")]
     [DataRow("Title = nameof(Title);")]
     [DataRow("Title = Later(() => _ = Title);")]
     [DataRow("_state.Value = _other.Value;")]
@@ -78,6 +89,7 @@ public sealed class LayoutCodeAnalyzerTests
     [DataRow("void Next() => Count++; BindingManager.Current.RunAfterTracking(Next);")]
     [DataRow("void Next() => Count++;")]
     [DataRow("using (BindingManager.Current.SuppressReadTracking()) { Count++; }")]
+    [DataRow("using (BindingManager.Current.SuppressWriteTracking()) { Count++; }")]
     public async Task OtherWriteInMeasure_IsNotReported(string statement) => await VerifyMeasureAsync($"{statement} return default;");
 
     [TestMethod]
@@ -85,6 +97,13 @@ public sealed class LayoutCodeAnalyzerTests
     [DataRow("protected override void ArrangeCore(in Rectangle finalRect)")]
     [DataRow("protected override void RenderOverride(CellBuffer buffer)")]
     public async Task EveryPhase_IsAnalyzed(string signature) => await VerifyAsync($"{signature} {{ _ = _title; Count++; }}", BackingFieldRead, ReadThenWrite);
+
+    [TestMethod]
+    [DataRow("protected override void PrepareChildren()", BackingFieldRead)]
+    [DataRow("protected override void RenderOverride(CellBuffer buffer)")]
+    [DataRow("protected override void ArrangeCore(in Rectangle finalRect)")]
+    public async Task FieldOfAChild_IsReportedWhereReplacingTheChildDoesNotRunThePhaseAgain(string signature, params string[] expected)
+        => await VerifyAsync($"{signature} {{ if (_slot is TextBlock text) {{ text.Text = \"prepared\"; }} }}", expected);
 
     [TestMethod]
     [DataRow("protected override void OnKeyDown(KeyEventArgs e)")]
@@ -120,6 +139,7 @@ public sealed class LayoutCodeAnalyzerTests
         => VerifyAsync(
             Compile($$"""
                        using System;
+                       using System.Collections.Generic;
                        using XenoAtom.Terminal.UI;
                        using XenoAtom.Terminal.UI.Controls;
                        using XenoAtom.Terminal.UI.Geometry;

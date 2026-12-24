@@ -123,9 +123,9 @@ Every phase: failing tests first, implementation, docs, Release build and full t
 - A write is refused as a whole: the bound values are checked before their source changes.
 - Drawing runs no update and no preparation. One that never settles would otherwise ask for a frame in every frame.
 - An element knows the tracking scope that created it, and a run ignores the elements of its own scope while they are not attached. These scopes compare equal, so that the record `TabPage` keeps its value equality.
-- A run also ignores an existing element that is now part of something it created: to run again would add it to a second parent. This is decided when the element changes, because a control can attach its content later.
+- A run also ignores an existing element that is now part of something it created: to run again would add it to a second parent. What counts is where the element is when it changes, because a control can attach its content later and a tab page keeps one that it does not show.
 - An element that is attached when it is read is followed, whoever created it: a control that creates a child once relies on it.
-- An element that something else in the app has read keeps belonging to the thread of the app after it is removed.
+- An element that something else in the app has read keeps belonging to the thread of the app after it is removed. The run of a visual that is not attached, such as the measure of a block that a `DocumentFlow` does not show, does not count.
 - An element that a run has read before it was attached may be written by that run. The run is out of date and runs again.
 - A visual that changes its own children while it is measured or arranged lays them out itself. Any other change of the tree during a pass repeats the pass.
 - `ScrollViewer` corrects its offsets while it is arranged, no longer after the pass. Only an offset that is bound, in either direction, is corrected after the pass: something else may have read it, and that write would be refused.
@@ -134,7 +134,7 @@ Every phase: failing tests first, implementation, docs, Release build and full t
 - The state of a control that a selection, a search or a caret holds is tracked, so that other visuals can show it. Caches use a `LayoutTrigger`. The selection of a text has an accessor of its own: `[Bindable]` would make members of it public.
 - The nine private counters that are gone had public generated members, such as `TextBlock.Accessor.InteractionVersion` and `DataGridControl.BindColumnWidthVersion`. These are gone too: nothing outside of the control could make use of them.
 - A command that an update may call, such as `AppendLine`, does not make the update depend on what the command itself reads.
-- The analyzer looks at the body of a phase and the local functions that it calls. It reports what is lost or can throw, not every possible case. A property that holds a child visual is exempt: to replace the child is never refused and always lays the parent out again. So `Header` and the like read their fields, and a child can replace another one while it is measured.
+- The analyzer looks at the body of a phase and the local functions that it calls. It reports what is lost or can throw, not every possible case. A property that holds a child visual is exempt, except that `PrepareChildren` has to read it: to replace the child is never refused and always lays the parent out again, but does not prepare it. So `Header` and the like read their fields, and a child can replace another one while it is measured.
 - `TerminalFrameDiagnostics` stays a type without references, for `stackalloc`. The reason of a repeat, which is a text, comes from `TerminalApp.GetLayoutRepeatReason()`.
 
 ## Review log
@@ -146,3 +146,5 @@ Every phase: failing tests first, implementation, docs, Release build and full t
 - Phase 4, `1af197c` to `cecddf9`: 14 findings. 13 fixed in commits of their own. Number 12, the cost of a visual, is reduced for tracked writes only: to build one takes about 30 ns and 80 bytes more than on `97e9499`, out of 10 to 13 µs with its first layout.
 - Phase 5, `fa4cd84` and `20942f5`: 11 findings. Number 4 was fixed with those of phase 4. Number 5, the public members of the private counters, is a decision above; the selection has none any more. The others are fixed in commits of their own.
 - Phase 6, `02663cb` and `6ef7978`: 14 findings, all fixed in two commits.
+- Fixes of phases 4 and 5, `a0e100f` to `4c5995b`: 13 findings, five of them regressions of these fixes. All fixed in `b2581c7` to `a1b926e`.
+- Fixes of phase 6, `1a953e7` and `88b3b7f`: 9 findings, one of them older. All fixed in the commits that follow.
