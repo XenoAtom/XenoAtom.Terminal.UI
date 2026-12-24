@@ -71,6 +71,25 @@ public readonly record struct TerminalFrameDiagnostics
     public int RenderClipSkips { get; init; }
 
     /// <summary>
+    /// Gets the number of passes that the layout needed, or 0 when the frame ran no layout.
+    /// </summary>
+    /// <remarks>
+    /// A layout runs another pass when a value or a size changes after a visual has used it.
+    /// </remarks>
+    public int LayoutPassCount { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether the layout reached the limit of passes with visuals that were still out of date.
+    /// </summary>
+    public bool IsLayoutUnsettled { get; init; }
+
+    /// <summary>
+    /// Gets a description, for a developer, of the last value that made the layout run another pass and of the visual that had
+    /// already read it, or <see langword="null"/> when one pass was enough.
+    /// </summary>
+    public string? LayoutRepeatReason { get; init; }
+
+    /// <summary>
     /// Gets a value indicating whether the built-in debug overlay was visible for this frame.
     /// </summary>
     public bool IsDebugOverlayVisible { get; init; }

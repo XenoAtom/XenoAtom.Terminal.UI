@@ -104,6 +104,10 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
 
     // For the running layout: the sizes that have made it repeat a pass.
     private readonly HashSet<(Visual Visual, Visual.UsedMeasures Measures)> _repeatedMeasures = [];
+
+    // For the running layout, while diagnostics are collected: what makes it run a phase again.
+    private LayoutRepeatCause _layoutRepeatCause;
+
     private bool _pendingRenderDirtyRectValid;
     private Rectangle _pendingRenderDirtyRect;
     private bool _forceNextFullRepaint;
@@ -148,6 +152,29 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
     /// <param name="Used">What the parent had used before the change, or <see langword="null"/> when it had not used anything.</param>
     /// <param name="IsInterrupted">Whether the change was made while the visual was being measured.</param>
     private readonly record struct MeasuresBeforeChange(Visual.UsedMeasures? Used, bool IsInterrupted);
+
+    /// <param name="Impact">The first phase that has to run again.</param>
+    /// <param name="Visual">The visual that has to run it.</param>
+    /// <param name="Binding">The value that the visual has read before a write, or an empty binding when its size was used too early.</param>
+    /// <param name="Phase">The phase that has read the value.</param>
+    private readonly record struct LayoutRepeatCause(LayoutImpact Impact, Visual Visual, Binding Binding, DependencyKind Phase)
+    {
+        public string? Describe()
+        {
+            if (Impact == LayoutImpact.None)
+            {
+                return null;
+            }
+
+            if (!Binding.IsEmpty)
+            {
+                return $"{DiagnosticText.Describe(Binding)}, read by {DiagnosticText.Describe(Phase, Visual)}";
+            }
+
+            var size = $"size of {DiagnosticText.GetName(Visual)}";
+            return Visual.Parent is { } parent ? $"{size}, already used by {DiagnosticText.GetName(parent)}" : size;
+        }
+    }
 
     private enum SceneRenderMode
     {
@@ -302,6 +329,9 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
             MeasureCacheHits = metrics.MeasureCacheHits,
             ArrangeCacheHits = metrics.ArrangeCacheHits,
             RenderClipSkips = metrics.RenderClipSkips,
+            LayoutPassCount = metrics.LayoutPassCount,
+            IsLayoutUnsettled = metrics.IsLayoutUnsettled,
+            LayoutRepeatReason = metrics.LayoutRepeatReason,
             DebugOverlayBounds = metrics.OverlayComposited && metrics.HasOverlayRect ? metrics.OverlayRect : default,
         };
     }
@@ -2062,6 +2092,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
 
             visual.MarkMeasureDirty();
             marked = true;
+            RecordLayoutRepeat(LayoutImpact.Measure, visual, default, DependencyKind.Measure);
         }
 
         _measuresBeforeChange.Clear();
@@ -2180,6 +2211,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
                     {
                         visual.MarkDynamicUpdateDirty();
                         impact = LayoutImpact.Measure;
+                        RecordLayoutRepeat(impact, visual, binding, DependencyKind.DynamicUpdate);
                     }
                 }
             }
@@ -2192,6 +2224,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
                     {
                         visual.MarkPrepareChildrenDirty();
                         impact = LayoutImpact.Measure;
+                        RecordLayoutRepeat(impact, visual, binding, DependencyKind.PrepareChildren);
                     }
                 }
             }
@@ -2204,6 +2237,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
                     {
                         visual.MarkMeasureDirty();
                         impact = LayoutImpact.Measure;
+                        RecordLayoutRepeat(impact, visual, binding, DependencyKind.Measure);
                     }
                 }
             }
@@ -2218,6 +2252,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
                         if (impact == LayoutImpact.None)
                         {
                             impact = LayoutImpact.Arrange;
+                            RecordLayoutRepeat(impact, visual, binding, DependencyKind.Arrange);
                         }
                     }
                 }
@@ -2242,6 +2277,14 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
 
         _pendingBindingWrites.Clear();
         return impact;
+    }
+
+    private void RecordLayoutRepeat(LayoutImpact impact, Visual visual, Binding binding, DependencyKind phase)
+    {
+        if (_isInLayoutPass && _debugOverlayMetrics is not null && impact > _layoutRepeatCause.Impact)
+        {
+            _layoutRepeatCause = new LayoutRepeatCause(impact, visual, binding, phase);
+        }
     }
 
     private void AddRenderDirtyRect(Visual visual)
@@ -2289,6 +2332,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
         var measureTicks = 0L;
         var arrangeTicks = 0L;
         var settled = false;
+        LayoutRepeatCause repeatCause = default;
 
         LayoutIndex++;
         _isInLayoutPass = true;
@@ -2311,6 +2355,12 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
 
                 // The last pass arranges in any case, so that a layout that does not settle still has bounds.
                 var needsMeasure = NeedsMeasure();
+                if (needsMeasure)
+                {
+                    repeatCause = _layoutRepeatCause;
+                }
+
+                _layoutRepeatCause = default;
                 if (needsMeasure && pass < MaxLayoutPasses)
                 {
                     continue;
@@ -2328,6 +2378,11 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
 
                 var impact = ApplyBindingWrites();
                 settled = !MarkOutdatedMeasures() && impact == LayoutImpact.None && !needsMeasure;
+                if (_layoutRepeatCause.Impact != LayoutImpact.None)
+                {
+                    repeatCause = _layoutRepeatCause;
+                    _layoutRepeatCause = default;
+                }
             }
         }
         finally
@@ -2335,6 +2390,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
             _isInLayoutPass = false;
             IsRunningLayoutPhase = false;
             _repeatedMeasures.Clear();
+            _layoutRepeatCause = default;
         }
 
         // Draw a layout that does not settle and try once more. After that it waits for the next change, so that the app
@@ -2350,6 +2406,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
         {
             metrics.RenderMeasureTicks = measureTicks;
             metrics.RenderArrangeTicks = arrangeTicks;
+            metrics.RecordLayout(LastLayoutPassCount, !settled, repeatCause.Describe());
         }
 
         // The visuals to arrange again after Measure are marked and run in this pass.
@@ -2918,6 +2975,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
         static string FormatDurationMs(TimeSpan duration) => duration.TotalMilliseconds.ToString("0.0", global::System.Globalization.CultureInfo.InvariantCulture).PadLeft(6);
         static string FormatFps(double fps) => fps <= 0 ? "-" : fps.ToString("0.0", global::System.Globalization.CultureInfo.InvariantCulture);
         static string YesNo(bool value) => value ? "yes" : "no";
+        static string FormatPasses(int count) => count == 1 ? "1 pass" : $"{count} passes";
         static string FormatBytes(long bytes)
         {
             const double Kib = 1024.0;
@@ -3032,6 +3090,19 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
                     lines.Add($"GfxImg: {protocol}  last pres {FormatDurationMs(diagnostics.LastPresentationDuration)}ms  enc {diagnostics.LastEncodedFrameCount} in {FormatDurationMs(diagnostics.LastEncodeDuration)}ms  payload {FormatBytes(diagnostics.LastPayloadByteCount)}  drop {diagnostics.LastDroppedFrameCount}  cache h/m {diagnostics.LastCacheHitCount}/{diagnostics.LastCacheMissCount}");
                     lines.Add($"GfxImg: total pres {diagnostics.PresentationCount}  enc {diagnostics.EncodedFrameCount} total {FormatDurationMs(diagnostics.TotalEncodeDuration)}ms avg {FormatDurationMs(diagnostics.AverageEncodeDuration)}ms  encfps {FormatFps(diagnostics.EffectiveFramesPerSecond)}  payload {FormatBytes(diagnostics.PayloadByteCount)}  drop {diagnostics.DroppedFrameCount}  cache h/m/s {diagnostics.CacheHitCount}/{diagnostics.CacheMissCount}/{diagnostics.CacheStoreCount}");
                 }
+            }
+
+            var passCount = metrics?.LayoutPassCount ?? 0;
+            var layoutText = passCount == 0 ? "Layout: no pass" : $"Layout: {FormatPasses(passCount)}";
+            if (metrics is { LastLayoutRepeatPassCount: > 0 })
+            {
+                var settledText = metrics.WasLastLayoutRepeatUnsettled ? ", not settled" : "";
+                lines.Add($"{layoutText}  Last repeat: {FormatPasses(metrics.LastLayoutRepeatPassCount)}{settledText}  {FormatAge(overlayNowTimestamp - metrics.LastLayoutRepeatTimestamp)}");
+                lines.Add($"Layout: Last repeat for {metrics.LastLayoutRepeatReason}");
+            }
+            else
+            {
+                lines.Add(layoutText);
             }
 
             lines.AddRange([

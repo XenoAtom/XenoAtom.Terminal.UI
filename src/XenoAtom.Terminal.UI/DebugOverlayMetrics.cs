@@ -59,6 +59,14 @@ internal sealed class DebugOverlayMetrics : ICellBufferDiffMetricsSink
     internal int ArrangeCacheHits => _arrangeCacheHits;
     internal int RenderClipSkips => _renderClipSkips;
 
+    internal int LayoutPassCount { get; private set; }
+    internal bool IsLayoutUnsettled { get; private set; }
+    internal string? LayoutRepeatReason { get; private set; }
+    internal int LastLayoutRepeatPassCount { get; private set; }
+    internal bool WasLastLayoutRepeatUnsettled { get; private set; }
+    internal string? LastLayoutRepeatReason { get; private set; }
+    internal long LastLayoutRepeatTimestamp { get; private set; }
+
     internal bool SceneHasDirtyRect => _sceneDirtyRectValid;
     internal Rectangle SceneDirtyRect => _sceneDirtyRect;
     internal bool SceneFullRepaint { get; private set; }
@@ -163,6 +171,9 @@ internal sealed class DebugOverlayMetrics : ICellBufferDiffMetricsSink
         RenderTreeTicks = 0;
         RenderHostTicks = 0;
         RenderTotalTicks = 0;
+        LayoutPassCount = 0;
+        IsLayoutUnsettled = false;
+        LayoutRepeatReason = null;
         GraphicsCommandCount = 0;
         GraphicsPresenterConfigured = false;
         GraphicsPresenterBuffered = false;
@@ -275,6 +286,28 @@ internal sealed class DebugOverlayMetrics : ICellBufferDiffMetricsSink
         OverlayRenderTicks = renderTicks;
         _overlayRect = rect;
         _overlayRectValid = OverlayComposited;
+    }
+
+    /// <summary>
+    /// Records a layout, and remembers it when it has repeated a pass.
+    /// </summary>
+    /// <param name="passCount">The number of passes.</param>
+    /// <param name="isUnsettled">Whether it stopped before nothing was out of date anymore.</param>
+    /// <param name="repeatReason">What made it repeat last, or <see langword="null"/> when one pass was enough.</param>
+    public void RecordLayout(int passCount, bool isUnsettled, string? repeatReason)
+    {
+        LayoutPassCount = passCount;
+        IsLayoutUnsettled = isUnsettled;
+        LayoutRepeatReason = repeatReason;
+        if (repeatReason is null)
+        {
+            return;
+        }
+
+        LastLayoutRepeatPassCount = passCount;
+        WasLastLayoutRepeatUnsettled = isUnsettled;
+        LastLayoutRepeatReason = repeatReason;
+        LastLayoutRepeatTimestamp = Stopwatch.GetTimestamp();
     }
 
     public void RecordDynamicUpdate(long elapsedTicks)

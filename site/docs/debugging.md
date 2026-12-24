@@ -65,6 +65,18 @@ last/total image metrics usually means the expensive image work happened during 
 are being driven by text/overlay diffing. For animated or real-time images, high `enc`/`payload` values point at graphics
 encoding or terminal output volume rather than `CellBuffer` rendering.
 
+### Layout passes
+
+A layout measures and arranges the tree again when a value or a size changes after a visual has used it.
+
+- `Layout`: the number of passes of this frame, or `no pass` when the frame ran no layout.
+- `Layout: Last repeat`: the last layout that needed more than one pass, kept visible after the app returns to idle, and
+  what made it repeat, for example `State<Int32>.Value, read by Measure of TextBlock`. The value was written after that read.
+- `not settled`: the layout was stopped at the limit of 8 passes. Two visuals probably change each other's input.
+
+One more pass costs little, because only the visuals that are out of date run again. A layout that does not settle is a bug: find
+what writes the named value, and see [The read then write rule](binding.md#the-read-then-write-rule).
+
 ### Calls and caches
 
 These lines show how many times each stage ran across all visuals in the frame:
@@ -125,13 +137,14 @@ Shows the current focused and hovered visual type names. This is useful when deb
 Likely causes:
 
 - some bindable property is changing each frame (even if it changes back), or
-- a control reads and writes the same bindable state in one pass and triggers extra invalidations.
+- the layout does not settle, because two visuals change each other's input.
 
 Start by:
 
-1. Locate the region that animates/changes.
-2. Check which stage is expensive (Measure/Arrange/Render).
-3. Temporarily hide/disable parts of the tree to isolate the culprit.
+1. Read the `Layout` lines: they name the value that makes a layout repeat, and its reader.
+2. Locate the region that animates/changes.
+3. Check which stage is expensive (Measure/Arrange/Render).
+4. Temporarily hide/disable parts of the tree to isolate the culprit.
 
 ### Symptom: high Render but low Diff
 
@@ -152,6 +165,7 @@ app.IsFrameDiagnosticsEnabled = true;          // collect without showing the ov
 var diagnostics = app.GetFrameDiagnostics();   // the last completed frame
 var layout = diagnostics.MeasureDuration + diagnostics.ArrangeDuration;
 var output = diagnostics.DiffOutputChars;      // characters written to the terminal
+var passes = diagnostics.LayoutPassCount;      // more than 1: see diagnostics.LayoutRepeatReason
 ```
 
 - `IsFrameDiagnosticsEnabled` collects diagnostics while the overlay is hidden. Collection starts with the next render pass; setting the property does not request one.

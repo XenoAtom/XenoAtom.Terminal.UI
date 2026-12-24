@@ -609,7 +609,7 @@ public sealed class BindingManager
         if (owner is Threading.DispatcherObject dispatcherObject && !dispatcherObject.CheckAccess())
         {
             throw new InvalidOperationException(
-                $"Invalid thread access for bindable update `{owner.GetType().Name}.{accessor.Name}`. " +
+                $"Invalid thread access for bindable update `{DiagnosticText.Describe(new Binding(owner, accessor))}`. " +
                 "Use TerminalApp.Dispatcher.InvokeAsync(...) to update bound state on the UI thread.");
         }
     }
@@ -730,7 +730,7 @@ public sealed class BindingManager
 
         public IReadOnlySet<Binding> Writes => _writes;
 
-        public string Description => Visual is null ? Name ?? "unnamed" : $"{Phase} of {Visual.GetType().Name}";
+        public string Description => Visual is null ? Name ?? "unnamed" : DiagnosticText.Describe(Phase, Visual);
 
         public void Reset()
         {
@@ -902,12 +902,12 @@ public sealed class BindingManager
 
                 if (ReferenceEquals(context, this))
                 {
-                    throw new InvalidOperationException($"Cannot read and then write `{binding.Owner.GetType().Name}.{binding.Accessor.Name}` within a same tracking context");
+                    throw new InvalidOperationException($"Cannot read and then write `{DiagnosticText.Describe(binding)}` within a same tracking context `{Description}`");
                 }
 
                 if (Owner.EnableDependencyLoopCheck)
                 {
-                    throw new InvalidOperationException($"Dependency loop detected when writing `{binding.Owner.GetType().Name}.{binding.Accessor.Name}` which was already read in an upper tracking context `{context.Description}`");
+                    throw new InvalidOperationException($"Dependency loop detected: `{Description}` writes `{DiagnosticText.Describe(binding)}`, which was already read in the upper tracking context `{context.Description}`");
                 }
             }
         }

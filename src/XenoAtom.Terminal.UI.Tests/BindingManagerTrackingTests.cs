@@ -21,7 +21,7 @@ public sealed class BindingManagerTrackingTests
 
         var exception = Assert.Throws<InvalidOperationException>(() => state.Value = 1);
 
-        Assert.Contains("State`1.Value", exception.Message);
+        Assert.Contains("State<Int32>.Value", exception.Message);
         Assert.AreEqual(0, state.Value);
     }
 
@@ -230,7 +230,7 @@ public sealed class BindingManagerTrackingTests
 
         var exception = Assert.Throws<InvalidOperationException>(() => state.Value = 1);
 
-        Assert.Contains("State`1.Value", exception.Message);
+        Assert.Contains("State<Int32>.Value", exception.Message);
         Assert.Contains("outer", exception.Message);
         Assert.AreEqual(0, state.Value);
     }

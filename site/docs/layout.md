@@ -243,7 +243,8 @@ predictably.
 
 ### “Cannot read then write within the same tracking context”
 
-`Measure` and `Arrange` are tracked: neither can read a bindable property and then write it.
+`Measure` and `Arrange` are tracked: neither can read a bindable property and then write it. The message names the property, the phase
+and the visual.
 
 See [Binding & State](binding.md#the-read-then-write-rule) for what to do instead.
 
