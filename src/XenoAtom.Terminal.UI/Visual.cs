@@ -913,24 +913,7 @@ public abstract partial class Visual : DispatcherObject, IVisualElement, ITracke
             // A visual may be detached and later re-attached (e.g. popups, dialogs, or moved subtrees).
             // Cached layout/render state must not survive across attachments, otherwise we can skip Arrange/Measure
             // and keep stale bounds (e.g. a Popup re-used with a different placement).
-            _measureDirty = true;
-            _arrangeDirty = true;
-            _prepareChildrenDirty = true;
-            _hasLastMeasure = false;
-            _hasLastArrange = false;
-            _measureRepeatedInLayout = 0;
-            _arrangeRepeatedInLayout = 0;
-            _measureUsedInPass = 0;
-            _measureDeps = null;
-            _arrangeDeps = null;
-            _prepareChildrenDeps = null;
-            _dynamicUpdateDeps = null;
-            _renderDeps = null;
-            _graphicsRenderDeps = null;
-            if (_dynamicUpdates is not null)
-            {
-                _dynamicUpdatesDirty = true;
-            }
+            ResetPhases();
 
             OnAttachedToApp(app);
 
@@ -952,6 +935,28 @@ public abstract partial class Visual : DispatcherObject, IVisualElement, ITracke
                     child.AttachToApp(app);
                 }
             }
+        }
+    }
+
+    private void ResetPhases()
+    {
+        _measureDirty = true;
+        _arrangeDirty = true;
+        _prepareChildrenDirty = true;
+        _hasLastMeasure = false;
+        _hasLastArrange = false;
+        _measureRepeatedInLayout = 0;
+        _arrangeRepeatedInLayout = 0;
+        _measureUsedInPass = 0;
+        _measureDeps = null;
+        _arrangeDeps = null;
+        _prepareChildrenDeps = null;
+        _dynamicUpdateDeps = null;
+        _renderDeps = null;
+        _graphicsRenderDeps = null;
+        if (_dynamicUpdates is not null)
+        {
+            _dynamicUpdatesDirty = true;
         }
     }
 

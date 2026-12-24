@@ -189,12 +189,12 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
 
     private readonly record struct DebugOverlayLayout(Rectangle Rect, List<string> Lines, Style BorderStyle, Style BackgroundStyle);
 
-    private readonly BindingDependencyIndex _dynamicUpdateIndex = new();
-    private readonly BindingDependencyIndex _prepareChildrenIndex = new();
-    private readonly BindingDependencyIndex _measureIndex = new();
-    private readonly BindingDependencyIndex _arrangeIndex = new();
-    private readonly BindingDependencyIndex _renderIndex = new();
-    private readonly BindingDependencyIndex _graphicsRenderIndex = new();
+    private readonly BindingDependencyIndex<Visual> _dynamicUpdateIndex = new();
+    private readonly BindingDependencyIndex<Visual> _prepareChildrenIndex = new();
+    private readonly BindingDependencyIndex<Visual> _measureIndex = new();
+    private readonly BindingDependencyIndex<Visual> _arrangeIndex = new();
+    private readonly BindingDependencyIndex<Visual> _renderIndex = new();
+    private readonly BindingDependencyIndex<Visual> _graphicsRenderIndex = new();
 
     TerminalApp? IVisualElement.App => this;
 
@@ -2011,12 +2011,12 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
     {
         var bindingManager = BindingManager.Current;
         return BindingManager.MayHaveBeenRead(binding.Owner)
-               && (_dynamicUpdateIndex.TryGetVisuals(binding, out _)
-                   || _prepareChildrenIndex.TryGetVisuals(binding, out _)
-                   || _measureIndex.TryGetVisuals(binding, out _)
-                   || _arrangeIndex.TryGetVisuals(binding, out _)
-                   || _renderIndex.TryGetVisuals(binding, out _)
-                   || _graphicsRenderIndex.TryGetVisuals(binding, out _)
+               && (_dynamicUpdateIndex.TryGetReaders(binding, out _)
+                   || _prepareChildrenIndex.TryGetReaders(binding, out _)
+                   || _measureIndex.TryGetReaders(binding, out _)
+                   || _arrangeIndex.TryGetReaders(binding, out _)
+                   || _renderIndex.TryGetReaders(binding, out _)
+                   || _graphicsRenderIndex.TryGetReaders(binding, out _)
                    // A run enters the index when it ends.
                    || bindingManager.IsReadByRunningScope(binding));
     }
@@ -2027,7 +2027,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
     /// </summary>
     private void MarkReadersDuringPass(Binding binding, long stamp)
     {
-        if (_dynamicUpdateIndex.TryGetVisuals(binding, out var visuals))
+        if (_dynamicUpdateIndex.TryGetReaders(binding, out var visuals))
         {
             foreach (var visual in visuals)
             {
@@ -2039,7 +2039,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
             }
         }
 
-        if (_prepareChildrenIndex.TryGetVisuals(binding, out visuals))
+        if (_prepareChildrenIndex.TryGetReaders(binding, out visuals))
         {
             foreach (var visual in visuals)
             {
@@ -2051,7 +2051,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
             }
         }
 
-        if (_measureIndex.TryGetVisuals(binding, out visuals))
+        if (_measureIndex.TryGetReaders(binding, out visuals))
         {
             foreach (var visual in visuals)
             {
@@ -2063,7 +2063,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
             }
         }
 
-        if (_arrangeIndex.TryGetVisuals(binding, out visuals))
+        if (_arrangeIndex.TryGetReaders(binding, out visuals))
         {
             foreach (var visual in visuals)
             {
@@ -2148,6 +2148,20 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
             _ => throw new ArgumentOutOfRangeException(nameof(kind)),
         };
 
+        KeepOutsideElements(visual, visual, kind, reads);
+        index.SetReads(visual, reads);
+    }
+
+    /// <summary>
+    /// Keeps for the thread of the app what a reader depends on and what is no part of the tree.
+    /// </summary>
+    /// <param name="reader">The visual itself, or a part of it whose dependencies are apart from those of the others.</param>
+    /// <param name="visual">The visual that has read the values.</param>
+    /// <param name="kind">The phase that has read them.</param>
+    /// <param name="reads">All values that the reader depends on.</param>
+    /// <exception cref="InvalidOperationException">An element belongs to a running app on another thread.</exception>
+    internal void KeepOutsideElements(object reader, Visual visual, DependencyKind kind, IReadOnlyCollection<Binding> reads)
+    {
         List<ITrackedElement>? outsideElements = null;
         foreach (var binding in reads)
         {
@@ -2167,8 +2181,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
             }
         }
 
-        Ownership.SetDependencies(visual, kind, outsideElements);
-        index.UpdateBindingReadsForVisual(visual, reads);
+        Ownership.SetDependencies(reader, kind, outsideElements);
     }
 
     /// <summary>
@@ -2219,7 +2232,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
         var impact = LayoutImpact.None;
         foreach (var (binding, stamp) in _pendingBindingWrites)
         {
-            if (_dynamicUpdateIndex.TryGetVisuals(binding, out var visuals))
+            if (_dynamicUpdateIndex.TryGetReaders(binding, out var visuals))
             {
                 foreach (var visual in visuals)
                 {
@@ -2232,7 +2245,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
                 }
             }
 
-            if (_prepareChildrenIndex.TryGetVisuals(binding, out visuals))
+            if (_prepareChildrenIndex.TryGetReaders(binding, out visuals))
             {
                 foreach (var visual in visuals)
                 {
@@ -2245,7 +2258,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
                 }
             }
 
-            if (_measureIndex.TryGetVisuals(binding, out visuals))
+            if (_measureIndex.TryGetReaders(binding, out visuals))
             {
                 foreach (var visual in visuals)
                 {
@@ -2258,7 +2271,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
                 }
             }
 
-            if (_arrangeIndex.TryGetVisuals(binding, out visuals))
+            if (_arrangeIndex.TryGetReaders(binding, out visuals))
             {
                 foreach (var visual in visuals)
                 {
@@ -2274,7 +2287,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
                 }
             }
 
-            if (_renderIndex.TryGetVisuals(binding, out visuals))
+            if (_renderIndex.TryGetReaders(binding, out visuals))
             {
                 foreach (var visual in visuals)
                 {
@@ -2285,7 +2298,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
                 }
             }
 
-            if (_graphicsRenderIndex.TryGetVisuals(binding, out visuals))
+            if (_graphicsRenderIndex.TryGetReaders(binding, out visuals))
             {
                 _graphicsDisplayListDirty |= visuals.Count > 0;
             }
@@ -4431,20 +4444,27 @@ internal sealed class AsyncAutoResetEvent
     }
 }
 
-internal sealed class BindingDependencyIndex
+/// <summary>
+/// Finds the readers of a value.
+/// </summary>
+/// <typeparam name="TReader">What reads, such as a visual.</typeparam>
+internal sealed class BindingDependencyIndex<TReader> where TReader : class
 {
-    private readonly Dictionary<Binding, HashSet<Visual>> _bindingToVisuals = new(BindingReferenceComparer.Instance);
-    private readonly Dictionary<Visual, HashSet<Binding>> _visualToBindings = new();
+    private readonly Dictionary<Binding, HashSet<TReader>> _bindingToReaders = new(BindingReferenceComparer.Instance);
+    private readonly Dictionary<TReader, HashSet<Binding>> _readerToBindings = new(ReferenceEqualityComparer.Instance);
 
-    public void UpdateBindingReadsForVisual(Visual visual, IReadOnlyCollection<Binding> reads)
+    /// <summary>
+    /// Sets what a reader depends on, in the place of what it has depended on before.
+    /// </summary>
+    public void SetReads(TReader reader, IReadOnlyCollection<Binding> reads)
     {
-        ArgumentNullException.ThrowIfNull(visual);
+        ArgumentNullException.ThrowIfNull(reader);
         ArgumentNullException.ThrowIfNull(reads);
 
-        if (!_visualToBindings.TryGetValue(visual, out var old))
+        if (!_readerToBindings.TryGetValue(reader, out var old))
         {
             old = new HashSet<Binding>(BindingReferenceComparer.Instance);
-            _visualToBindings.Add(visual, old);
+            _readerToBindings.Add(reader, old);
         }
         else if (old.SetEquals(reads))
         {
@@ -4454,36 +4474,19 @@ internal sealed class BindingDependencyIndex
         // Remove old bindings no longer present.
         foreach (var binding in old)
         {
-            if (Contains(reads, binding))
+            if (!Contains(reads, binding))
             {
-                continue;
-            }
-
-            if (_bindingToVisuals.TryGetValue(binding, out var visuals))
-            {
-                visuals.Remove(visual);
-                if (visuals.Count == 0)
-                {
-                    _bindingToVisuals.Remove(binding);
-                }
+                RemoveReader(binding, reader);
             }
         }
 
         // Add new bindings.
         foreach (var binding in reads)
         {
-            if (old.Contains(binding))
+            if (!old.Contains(binding))
             {
-                continue;
+                AddReader(binding, reader);
             }
-
-            if (!_bindingToVisuals.TryGetValue(binding, out var visuals))
-            {
-                visuals = new HashSet<Visual>();
-                _bindingToVisuals.Add(binding, visuals);
-            }
-
-            visuals.Add(visual);
         }
 
         old.Clear();
@@ -4493,30 +4496,44 @@ internal sealed class BindingDependencyIndex
         }
     }
 
-    public void Remove(Visual visual)
+    public void Remove(TReader reader)
     {
-        if (!_visualToBindings.TryGetValue(visual, out var bindings))
+        if (!_readerToBindings.Remove(reader, out var bindings))
         {
             return;
         }
 
         foreach (var binding in bindings)
         {
-            if (_bindingToVisuals.TryGetValue(binding, out var visuals))
-            {
-                visuals.Remove(visual);
-                if (visuals.Count == 0)
-                {
-                    _bindingToVisuals.Remove(binding);
-                }
-            }
+            RemoveReader(binding, reader);
         }
-
-        _visualToBindings.Remove(visual);
     }
 
-    public bool TryGetVisuals(Binding binding, out HashSet<Visual> visuals)
-        => _bindingToVisuals.TryGetValue(binding, out visuals!);
+    public bool TryGetReaders(Binding binding, out HashSet<TReader> readers)
+        => _bindingToReaders.TryGetValue(binding, out readers!);
+
+    private void AddReader(Binding binding, TReader reader)
+    {
+        if (!_bindingToReaders.TryGetValue(binding, out var readers))
+        {
+            readers = new HashSet<TReader>(ReferenceEqualityComparer.Instance);
+            _bindingToReaders.Add(binding, readers);
+        }
+
+        readers.Add(reader);
+    }
+
+    private void RemoveReader(Binding binding, TReader reader)
+    {
+        if (_bindingToReaders.TryGetValue(binding, out var readers))
+        {
+            readers.Remove(reader);
+            if (readers.Count == 0)
+            {
+                _bindingToReaders.Remove(binding);
+            }
+        }
+    }
 
     private static bool Contains(IReadOnlyCollection<Binding> bindings, Binding binding)
     {

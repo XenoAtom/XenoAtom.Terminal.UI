@@ -24,8 +24,8 @@ internal sealed class AppOwnership(TerminalApp app)
     // The binding manager of the thread that the app runs on.
     private BindingManager? _bindingManager;
 
-    // What each phase of a visual depends on, and still would if it left the app.
-    private readonly Dictionary<Visual, List<ITrackedElement>?[]> _dependencies = [];
+    // What each phase of a reader depends on, and still would if it left the app. A reader is a visual or a part of one.
+    private readonly Dictionary<object, List<ITrackedElement>?[]> _dependencies = new(ReferenceEqualityComparer.Instance);
 
     // How many times each element is in the lists. A part, such as a node of a tree, is no dispatcher object: it belongs to the one that
     // holds it, which can change at any time.
@@ -82,10 +82,10 @@ internal sealed class AppOwnership(TerminalApp app)
     }
 
     /// <summary>
-    /// Sets the elements that a phase of a visual depends on, in the place of the previous ones.
+    /// Sets the elements that a phase of a reader depends on, in the place of the previous ones.
     /// </summary>
     /// <exception cref="InvalidOperationException">An element belongs to a running app on another thread.</exception>
-    public void SetDependencies(Visual reader, TerminalApp.DependencyKind phase, List<ITrackedElement>? elements)
+    public void SetDependencies(object reader, TerminalApp.DependencyKind phase, List<ITrackedElement>? elements)
     {
         if (!_dependencies.TryGetValue(reader, out var phases))
         {
@@ -128,9 +128,9 @@ internal sealed class AppOwnership(TerminalApp app)
     }
 
     /// <summary>
-    /// Removes everything that a visual depends on.
+    /// Removes everything that a reader depends on.
     /// </summary>
-    public void RemoveDependencies(Visual reader)
+    public void RemoveDependencies(object reader)
     {
         if (_dependencies.Remove(reader, out var phases))
         {
