@@ -162,11 +162,12 @@ public sealed partial class ScrollModel : IVisualElement, ITrackedElement
             return;
         }
 
-        // Only a value that is bound to the version can refuse the change. Nothing has changed then.
+        // Only a value that is bound to the version can refuse the change. Nothing has changed then, and no listener has run.
         var manager = BindingManager.Current;
         Owner.VerifyAccess();
         manager.VerifyWrite(this, __Version__BindingAccessor.Instance);
         _state = next;
+        Version = _version + 1;
 
         Notify(manager, OffsetXAccessor, previous.OffsetX, next.OffsetX);
         Notify(manager, OffsetYAccessor, previous.OffsetY, next.OffsetY);
@@ -174,7 +175,6 @@ public sealed partial class ScrollModel : IVisualElement, ITrackedElement
         Notify(manager, ViewportHeightAccessor, previous.ViewportHeight, next.ViewportHeight);
         Notify(manager, ExtentWidthAccessor, previous.ExtentWidth, next.ExtentWidth);
         Notify(manager, ExtentHeightAccessor, previous.ExtentHeight, next.ExtentHeight);
-        Version = _version + 1;
 
         if (_changedQueuedAfterTracking)
         {

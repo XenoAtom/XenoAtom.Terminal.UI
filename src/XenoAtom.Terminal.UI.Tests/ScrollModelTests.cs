@@ -26,6 +26,43 @@ public sealed class ScrollModelTests
     }
 
     [TestMethod]
+    public void ListenerThatReadsAValueBoundToTheVersion_DoesNotStopAScrollHalfway()
+    {
+        var owner = new TextBlock("owner");
+        var model = new ScrollModel(owner);
+        model.SetViewport(20, 5);
+        model.SetExtent(20, 100);
+        var version = new State<int>(0);
+        version.BindValue(((ScrollModel.IBindings)model).Version);
+        using var app = new LayoutTestApp(owner);
+        var changes = 0;
+        model.Changed += () => changes++;
+        var manager = BindingManager.Current;
+        manager.ValueChanged += ReadVersion;
+        try
+        {
+            using var scope = manager.StartTracking();
+            model.SetOffset(0, 4);
+        }
+        finally
+        {
+            manager.ValueChanged -= ReadVersion;
+        }
+
+        Assert.AreEqual(4, model.OffsetY);
+        Assert.AreEqual(model.Version, version.Value);
+        Assert.AreEqual(1, changes);
+
+        void ReadVersion(Binding binding)
+        {
+            if (binding.Accessor.Name == nameof(ScrollModel.OffsetY))
+            {
+                _ = version.Value;
+            }
+        }
+    }
+
+    [TestMethod]
     public void EveryValue_IsFollowedByWhatReadsIt()
     {
         var owner = new TextBlock("owner");

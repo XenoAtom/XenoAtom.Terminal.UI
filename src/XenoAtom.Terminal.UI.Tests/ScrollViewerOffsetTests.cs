@@ -178,6 +178,55 @@ public sealed class ScrollViewerOffsetTests
     }
 
     [TestMethod]
+    public void OffsetBoundToAReadOnlyValue_IsWrittenOnlyWhenItChanges()
+    {
+        var content = CreateContent(withModel: true);
+        var viewer = new ScrollViewer(content);
+        viewer.BindHorizontalOffset(new Binding<int>(new object(), new BindingAccessor<int>("Zero", static _ => 0, setter: null)));
+        using var app = new LayoutTestApp(viewer, 20, 7);
+
+        ((IScrollable)content).Scroll.SetOffset(0, 5);
+        app.Settle();
+
+        Assert.AreEqual(0, viewer.HorizontalOffset);
+        Assert.AreEqual(5, viewer.VerticalOffset);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void ContentScrolledInTheLayoutThatCorrectsABoundOffset_KeepsTheNewOffset(bool attached)
+    {
+        var content = CreateContent(withModel: true);
+        var model = ((IScrollable)content).Scroll;
+        model.SetExtent(10, 60);
+        model.SetViewport(10, 6);
+        model.SetOffset(0, 8);
+        var offset = new State<int>(0);
+        var viewer = new ScrollViewer(content);
+        viewer.BindVerticalOffset(offset);
+        var root = new VStack();
+        using var app = new LayoutTestApp(root, 20, 6);
+        using (BindingManager.Current.StartTracking())
+        {
+            if (attached)
+            {
+                root.Children.Add(viewer);
+            }
+
+            // The viewer takes the offset of its content, but the value that is bound to it changes after the layout.
+            viewer.Measure(new Size(20, 6));
+            model.SetOffset(0, 12);
+        }
+
+        app.Settle();
+
+        Assert.AreEqual(12, model.OffsetY);
+        Assert.AreEqual(12, viewer.VerticalOffset);
+        Assert.AreEqual(12, offset.Value);
+    }
+
+    [TestMethod]
     public void OffsetOfTheContent_IsTakenBeforeTheFirstArrange()
     {
         var list = (ListBox<string>)CreateContent(withModel: true);

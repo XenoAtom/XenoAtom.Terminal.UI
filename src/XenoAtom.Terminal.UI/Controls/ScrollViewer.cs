@@ -800,8 +800,7 @@ public sealed partial class ScrollViewer : Visual
             // The offsets of the content replace those of the viewer. The preparation of the viewer does not depend on them.
             using (BindingManager.Current.SuppressReadTracking())
             {
-                var scroll = _contentScrollModel.Peek();
-                CorrectOffsets(HorizontalScrollEnabled ? scroll.OffsetX : 0, VerticalScrollEnabled ? scroll.OffsetY : 0);
+                CorrectOffsets(GetHorizontalOffset(_contentScrollModel), GetVerticalOffset(_contentScrollModel));
             }
         }
     }
@@ -814,9 +813,14 @@ public sealed partial class ScrollViewer : Visual
         }
 
         // A handler of the first change may scroll again: each offset is read when it is its turn.
-        HorizontalOffset = HorizontalScrollEnabled ? scrollModel.Peek().OffsetX : 0;
-        VerticalOffset = VerticalScrollEnabled ? scrollModel.Peek().OffsetY : 0;
+        ApplyOffsetIfChanged(HorizontalOffset, GetHorizontalOffset(scrollModel), static (owner, value) => owner.HorizontalOffset = value);
+        ApplyOffsetIfChanged(VerticalOffset, GetVerticalOffset(scrollModel), static (owner, value) => owner.VerticalOffset = value);
     }
+
+    // The content stays at the start of an axis that does not scroll.
+    private int GetHorizontalOffset(ScrollModel contentScrollModel) => HorizontalScrollEnabled ? contentScrollModel.Peek().OffsetX : 0;
+
+    private int GetVerticalOffset(ScrollModel contentScrollModel) => VerticalScrollEnabled ? contentScrollModel.Peek().OffsetY : 0;
 
     private void OnVerticalBarValueChanged(object? sender, ScrollValueChangedEventArgs e)
     {
@@ -867,11 +871,11 @@ public sealed partial class ScrollViewer : Visual
     /// </summary>
     private void CorrectOffsets(int horizontalOffset, int verticalOffset)
     {
-        CorrectOffset(Accessor.HorizontalOffset, !_horizontalOffsetBound.IsEmpty, horizontalOffset);
-        CorrectOffset(Accessor.VerticalOffset, !_verticalOffsetBound.IsEmpty, verticalOffset);
+        CorrectOffset(Accessor.HorizontalOffset, !_horizontalOffsetBound.IsEmpty, horizontalOffset, GetHorizontalOffset);
+        CorrectOffset(Accessor.VerticalOffset, !_verticalOffsetBound.IsEmpty, verticalOffset, GetVerticalOffset);
     }
 
-    private void CorrectOffset(BindingAccessor<int> accessor, bool isBound, int corrected)
+    private void CorrectOffset(BindingAccessor<int> accessor, bool isBound, int corrected, Func<ScrollModel, int> getContentOffset)
     {
         var offset = new Binding<int>(this, accessor);
         var current = offset.GetValue();
@@ -894,7 +898,8 @@ public sealed partial class ScrollViewer : Visual
         {
             if (offset.GetValue() == current)
             {
-                offset.SetValue(corrected);
+                // The content may have been scrolled since.
+                offset.SetValue(_contentScrollModel is { } scrollModel ? getContentOffset(scrollModel) : corrected);
             }
         });
     }
