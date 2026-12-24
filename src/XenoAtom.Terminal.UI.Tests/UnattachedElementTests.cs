@@ -3,6 +3,7 @@
 // See license.txt file in the project root for full license information.
 
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using XenoAtom.Terminal.UI.Collections;
 using XenoAtom.Terminal.UI.Controls;
 using XenoAtom.Terminal.UI.Geometry;
@@ -405,6 +406,162 @@ public sealed class UnattachedElementTests
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
+    public void Factory_DependsOnAnExistingControlOnAPageThatIsClosed(bool wasSelected)
+    {
+        var existing = new Switch();
+        TabControl? tabs = null;
+        using var app = new LayoutTestApp(new ComputedVisual(() =>
+        {
+            var isFirst = tabs is null;
+            var label = new TextBlock(existing.IsOn ? "on" : "off");
+            tabs = new TabControl(new TabPage("first", "text"));
+            if (isFirst)
+            {
+                tabs.AddTab(new TabPage("second", existing));
+            }
+
+            return new VStack(label, tabs);
+        }));
+        if (wasSelected)
+        {
+            tabs!.SelectedIndex = 1;
+            app.Settle();
+            tabs.SelectedIndex = 0;
+            app.Settle();
+        }
+
+        Assert.IsTrue(tabs!.TryCloseTab(1));
+        app.Settle();
+        existing.IsOn = true;
+        app.Settle();
+
+        Assert.AreEqual("on", app.Row(0));
+    }
+
+    [TestMethod]
+    public void Factory_DependsOnTheIconOfAMenuItemThatIsRemoved()
+    {
+        var existing = new Switch();
+        MenuBar? bar = null;
+        using var app = new LayoutTestApp(new ComputedVisual(() =>
+        {
+            var isFirst = bar is null;
+            var label = new TextBlock(existing.IsOn ? "on" : "off");
+            bar = new MenuBar();
+            if (isFirst)
+            {
+                bar.Items.Add(new MenuItem("item") { Icon = existing });
+            }
+
+            return new VStack(label, bar);
+        }));
+        bar!.Items.Clear();
+        app.Settle();
+
+        existing.IsOn = true;
+        app.Settle();
+
+        Assert.AreEqual("on", app.Row(0));
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void Factory_FollowsTheContentOfAPage_NotItsData(bool isContentReplaced)
+    {
+        var builds = 0;
+        var existing = new Switch();
+        TabPage? page = null;
+        TabControl? tabs = null;
+        using var app = new LayoutTestApp(new ComputedVisual(() =>
+        {
+            builds++;
+            _ = existing.IsOn;
+            page = new TabPage("third", existing) { Data = existing };
+            return tabs = new TabControl(new TabPage("first", "text"), new TabPage("second", "text"), page);
+        }));
+        tabs!.SelectedIndex = 1;
+        if (isContentReplaced)
+        {
+            page!.Content = new TextBlock("replaced");
+        }
+        else
+        {
+            page!.Data = null;
+        }
+
+        app.Settle();
+        existing.IsOn = true;
+        app.Settle();
+
+        Assert.AreEqual(isContentReplaced ? 2 : 1, builds);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void Factory_FollowsAnExistingControl_WhenItsFormerContainerIsShownByAnotherApp(bool wasShown)
+    {
+        var existing = new Switch();
+        VStack? stack = null;
+        ScrollViewer? viewer = null;
+        using var app = new LayoutTestApp(new ComputedVisual(() =>
+        {
+            var label = new TextBlock(existing.IsOn ? "on" : "off");
+            if (viewer is not null)
+            {
+                return label;
+            }
+
+            viewer = new ScrollViewer(existing);
+            stack = new VStack(label);
+            if (wasShown)
+            {
+                stack.Children.Add(viewer);
+            }
+
+            return stack;
+        }));
+        viewer!.Content = null;
+        app.Settle();
+        stack!.Children.Remove(viewer);
+        app.Settle();
+
+        using var isShown = new ManualResetEventSlim();
+        using var isDone = new ManualResetEventSlim();
+        var other = Task.Factory.StartNew(
+            () =>
+            {
+                try
+                {
+                    using var otherApp = new LayoutTestApp(viewer);
+                    isShown.Set();
+                    isDone.Wait(TestThreads.Timeout);
+                }
+                finally
+                {
+                    isShown.Set();
+                }
+            },
+            TaskCreationOptions.LongRunning);
+        Assert.IsTrue(isShown.Wait(TestThreads.Timeout));
+        try
+        {
+            existing.IsOn = true;
+            app.Settle();
+        }
+        finally
+        {
+            isDone.Set();
+            other.GetAwaiter().GetResult();
+        }
+
+        Assert.AreEqual("on", app.Row(0));
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
     public void Factory_FollowsAnElementThatContainsItself(bool isMenuItem)
     {
         // On a thread of its own, which the test does not wait for when it hangs.
@@ -423,6 +580,27 @@ public sealed class UnattachedElementTests
 
             Assert.AreEqual("False", app.Row(0));
         });
+    }
+
+    [TestMethod]
+    public void Factory_DoesNotKeepWhatItHasThrownAway()
+    {
+        var existing = new Switch();
+        WeakReference? page = null;
+        using var app = new LayoutTestApp(new ComputedVisual(() =>
+        {
+            page = CreatePage(existing);
+            return new TextBlock(existing.IsOn ? "on" : "off");
+        }));
+
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+
+        Assert.IsFalse(page!.IsAlive);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static WeakReference CreatePage(Visual content) => new(new TabPage("page", content));
     }
 
     [TestMethod]

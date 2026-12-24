@@ -102,6 +102,8 @@ public sealed partial class MenuItem : IVisualElement, ITrackedElement
 
     ITrackedElement? ITrackedElement.Container => _menu ?? Header;
 
+    bool ITrackedElement.IsInPlace => _menu is not null;
+
     /// <summary>
     /// Creates the list of the items of a menu, which know that they are part of it.
     /// </summary>

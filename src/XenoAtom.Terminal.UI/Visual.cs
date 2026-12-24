@@ -838,6 +838,9 @@ public abstract partial class Visual : DispatcherObject, IVisualElement, ITracke
 
     ITrackedElement? ITrackedElement.Container => Parent;
 
+    // The root of an app or a popup has no parent, and what is on its way to the tree has not been attached yet.
+    bool ITrackedElement.IsInPlace => Parent is not null || App is not null || !HasBeenAttached;
+
     /// <summary>
     /// Verifies that the calling thread has access to this visual and its descendants.
     /// </summary>

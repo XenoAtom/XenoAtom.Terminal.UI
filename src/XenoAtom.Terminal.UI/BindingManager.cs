@@ -152,9 +152,10 @@ public sealed class BindingManager
             VerifyWrite(isSuppressed ? null : tracking, binding, boundValues);
         }
 
-        if (value is Visual)
+        // A value of another type, such as the data of a tab page, is no place for a visual.
+        if (tracking is not null && value is Visual && typeof(Visual).IsAssignableFrom(typeof(T)))
         {
-            tracking?.RegisterPlacement(binding, value);
+            tracking.RegisterPlacement(binding, value);
         }
 
         backingField = value;
@@ -746,7 +747,7 @@ public sealed class BindingManager
         private HashSet<Binding>? _unattachedReads;
 
         // The existing visuals that this scope has stored in what it has created, with the property that holds each of them.
-        private Dictionary<object, Binding>? _placements;
+        private List<(object Visual, Binding Property)>? _placements;
 
         // Set when this scope creates its first element.
         private CreationScope _creationScope;
@@ -893,7 +894,7 @@ public sealed class BindingManager
         {
             if (_creationScope.HasCreated(property.Owner) && !_creationScope.HasCreated(visual))
             {
-                (_placements ??= new(ReferenceEqualityComparer.Instance))[visual] = property;
+                (_placements ??= []).Add((visual, property));
             }
         }
 
@@ -907,7 +908,7 @@ public sealed class BindingManager
             return new RunProducts(
                 _creationScope,
                 new HashSet<Binding>(_unattachedReads, BindingReferenceComparer.Instance),
-                _placements is { Count: > 0 } ? new Dictionary<object, Binding>(_placements, ReferenceEqualityComparer.Instance) : null);
+                _placements is { Count: > 0 } ? _placements.ConvertAll(static placement => new VisualPlacement(placement.Visual, placement.Property)).ToArray() : []);
         }
 
         private bool WasUnattachedWhenRead(Binding binding)

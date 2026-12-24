@@ -56,7 +56,8 @@ When a tracked value changes, the framework re-runs only the relevant passes for
 A visual also depends on a control that it reads before the control is part of the running app, for example a status text over
 an editor that a `ScrollViewer` or a tab page attaches later. It does not depend on what it is building: a `ComputedVisual`
 factory that reads a control it has just created, or that places an existing control inside what it creates, does not run again
-when that control changes. Once the control is attached, reading it is a dependency as any other.
+when that control changes, as long as the control stays there. Once the control is attached, reading it is a dependency as any
+other.
 
 ## Selective dependency tracking (advanced)
 

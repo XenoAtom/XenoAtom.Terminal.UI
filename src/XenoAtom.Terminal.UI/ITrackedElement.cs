@@ -14,6 +14,12 @@ internal interface ITrackedElement
 
     /// <summary>Gets the element that holds this one, or <see langword="null"/> when there is none.</summary>
     ITrackedElement? Container => null;
+
+    /// <summary>
+    /// Gets a value indicating whether this element is where it was put, or not there yet. One that was taken out can keep its values,
+    /// such as the content of a tab page that is closed.
+    /// </summary>
+    bool IsInPlace => Container is not null;
 }
 
 /// <summary>
