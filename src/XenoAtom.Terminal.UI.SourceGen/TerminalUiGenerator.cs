@@ -1256,14 +1256,11 @@ public sealed partial class TerminalUiGenerator : IIncrementalGenerator
                     sb.AppendLine();
                     if (p.IsVisualChildProperty)
                     {
-                        // ReplaceChild checks the new child first, so that a refused child leaves the current one attached.
-                        sb.Append(baseIndent).Append("    if (!ReplaceChild(ref ").Append(p.BackingFieldName).AppendLine(", updated))");
+                        // ReplaceChild checks everything first, so that a refused child leaves the current one attached.
+                        sb.Append(baseIndent).Append("    if (ReplaceChild(ref ").Append(p.BackingFieldName).Append(", updated, ").Append(p.AccessorClassName).AppendLine(".Instance))");
                         sb.Append(baseIndent).AppendLine("    {");
-                        sb.Append(baseIndent).AppendLine("        return;");
+                        sb.Append(baseIndent).Append("        On").Append(p.PropertyName).AppendLine("Changed(updated);");
                         sb.Append(baseIndent).AppendLine("    }");
-                        sb.AppendLine();
-                        sb.Append(baseIndent).Append("    global::XenoAtom.Terminal.UI.BindingManager.Current.NotifyValueChanged(this, ").Append(p.AccessorClassName).AppendLine(".Instance);");
-                        sb.Append(baseIndent).Append("    On").Append(p.PropertyName).AppendLine("Changed(updated);");
                     }
                     else
                     {
@@ -1303,14 +1300,11 @@ public sealed partial class TerminalUiGenerator : IIncrementalGenerator
                         sb.AppendLine();
                         sb.Append(baseIndent).AppendLine("        }");
                         sb.AppendLine();
-                        // ReplaceChild checks the new child first, so that a refused child leaves the current one attached.
-                        sb.Append(baseIndent).Append("        if (!ReplaceChild(ref ").Append(p.BackingFieldName).AppendLine(", updated))");
+                        // ReplaceChild checks everything first, so that a refused child leaves the current one attached.
+                        sb.Append(baseIndent).Append("        if (ReplaceChild(ref ").Append(p.BackingFieldName).Append(", updated, ").Append(p.AccessorClassName).AppendLine(".Instance))");
                         sb.Append(baseIndent).AppendLine("        {");
-                        sb.Append(baseIndent).AppendLine("            return;");
+                        sb.Append(baseIndent).Append("            On").Append(p.PropertyName).AppendLine("Changed(updated);");
                         sb.Append(baseIndent).AppendLine("        }");
-                        sb.AppendLine();
-                        sb.Append(baseIndent).Append("        global::XenoAtom.Terminal.UI.BindingManager.Current.NotifyValueChanged(this, ").Append(p.AccessorClassName).AppendLine(".Instance);");
-                        sb.Append(baseIndent).Append("        On").Append(p.PropertyName).AppendLine("Changed(updated);");
                         sb.Append(baseIndent).AppendLine("    }");
                     }
                     else
@@ -1408,7 +1402,7 @@ public sealed partial class TerminalUiGenerator : IIncrementalGenerator
                 sb.Append(baseIndent).Append("    public static ").Append(p.AccessorClassName).Append(" Instance { get; } = new ").Append(p.AccessorClassName).AppendLine("();");
                 sb.AppendLine();
                 sb.Append(baseIndent).Append("    private ").Append(p.AccessorClassName).Append("() : base(nameof(").Append(p.PropertyName).Append("), StaticGetter, StaticSetter) { ")
-                    .Append(p.AllowReadThenWrite ? "AllowReadThenWrite = true; " : string.Empty).AppendLine("}");
+                    .Append(p.AllowReadThenWrite || p.IsVisualChildProperty ? "AllowReadThenWrite = true; " : string.Empty).AppendLine("}");
                 sb.AppendLine();
                 sb.Append(baseIndent).Append("    private static ").Append(p.PropertyTypeFullyQualified).Append(" StaticGetter(object instance) => ((")
                     .Append(containingType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)).Append(")instance).").Append(p.PropertyName).AppendLine(";");

@@ -77,8 +77,7 @@ public sealed class TerminalUiGeneratorTests
         Assert.IsTrue(generatedSources.Any(s => s.Contains("BindingManager.Current.GetValue(this", StringComparison.Ordinal)), "Expected generated binding accessors.");
         Assert.IsTrue(generatedSources.Any(s => s.Contains("return global::XenoAtom.Terminal.UI.BindingManager.Current.GetValue(this, ref _content, __Content__BindingAccessor.Instance);", StringComparison.Ordinal)), "Expected generated Visual bindable getter tracking.");
         Assert.IsFalse(generatedSources.Any(s => s.Contains("IPullBindingSource", StringComparison.Ordinal)), "Did not expect generated pull-on-read checks.");
-        Assert.IsTrue(generatedSources.Any(s => s.Contains("ReplaceChild(ref _content, updated)", StringComparison.Ordinal)), "Expected generated Visual bindable setter child replacement.");
-        Assert.IsTrue(generatedSources.Any(s => s.Contains("NotifyValueChanged(this, __Content__BindingAccessor.Instance)", StringComparison.Ordinal)), "Expected generated Visual bindable setter notifications.");
+        Assert.IsTrue(generatedSources.Any(s => s.Contains("ReplaceChild(ref _content, updated, __Content__BindingAccessor.Instance)", StringComparison.Ordinal)), "Expected generated Visual bindable setter child replacement.");
         Assert.IsTrue(generatedSources.Any(s => s.Contains("public void BindCount(", StringComparison.Ordinal)), "Expected generated Bind* method for bidirectional bindings.");
         Assert.IsTrue(generatedSources.Any(s => s.Contains("RegisterBoundValue(this, __Count__BindingAccessor.Instance, binding", StringComparison.Ordinal)), "Expected generated binding synchronization registration.");
         Assert.IsTrue(generatedSources.Any(s => s.Contains("__ApplyBoundCount(binding.GetValue())", StringComparison.Ordinal)), "Expected generated bind attach to synchronize the local value immediately.");
@@ -248,6 +247,12 @@ public sealed class TerminalUiGeneratorTests
 
                                   [Bindable]
                                   public partial int Count { get; set; }
+
+                                  [Bindable]
+                                  public partial Visual? Child { get; set; }
+
+                                  [Bindable(NoVisualAttach = true)]
+                                  public partial Visual? Target { get; set; }
                               }
                               """;
 
@@ -261,6 +266,8 @@ public sealed class TerminalUiGeneratorTests
         var accessors = System.Reflection.Assembly.Load(assembly.ToArray()).GetType("Demo.MyControl+Accessor", throwOnError: true)!;
         Assert.IsTrue(GetAccessor("Offset").AllowReadThenWrite);
         Assert.IsFalse(GetAccessor("Count").AllowReadThenWrite);
+        Assert.IsTrue(GetAccessor("Child").AllowReadThenWrite, "A child that a run replaces is laid out again.");
+        Assert.IsFalse(GetAccessor("Target").AllowReadThenWrite);
 
         BindingAccessor GetAccessor(string name) => (BindingAccessor)accessors.GetProperty(name)!.GetValue(null)!;
     }

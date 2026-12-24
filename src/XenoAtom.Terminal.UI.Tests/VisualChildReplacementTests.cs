@@ -10,6 +10,7 @@ namespace XenoAtom.Terminal.UI.Tests;
 /// Tests that a child that cannot be attached leaves the visual tree as it was.
 /// </summary>
 [TestClass]
+[DoNotParallelize]
 public sealed class VisualChildReplacementTests
 {
     [TestMethod]
@@ -102,6 +103,53 @@ public sealed class VisualChildReplacementTests
         state.Value = null;
         Assert.IsNull(current.Parent);
         Assert.IsNull(border.Content);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void BoundChild_SetByTheUpdateThatHasReadIt_IsShown(bool isBoundToAVisual)
+    {
+        var header = new Header();
+        var state = new State<Visual?>(null);
+        var viewer = new ScrollViewer();
+        header.BindLeft(isBoundToAVisual ? ((ScrollViewer.IBindings)viewer).Content : state);
+        using var app = new LayoutTestApp(new VStack(header, new TextBlock("text").Update(_ => header.Left ??= new TextBlock("default"))));
+
+        Assert.AreEqual("default", app.Row(0).Trim());
+        Assert.AreSame(header.Left, isBoundToAVisual ? viewer.Content : state.Value);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void ChildThatABoundValueRefuses_LeavesTheCurrentOne(bool isRefusedByItsThread)
+    {
+        var current = new TextBlock("current");
+        var next = new TextBlock("next");
+        var header = new Header { Left = current };
+        var state = new State<Visual?>(null);
+        state.BindValue(((Header.IBindings)header).Left);
+        using var app = new LayoutTestApp(new TextBlock(() => ReferenceEquals(state.Value, current) ? "current" : "next"));
+
+        if (isRefusedByItsThread)
+        {
+            TestThreads.Run(() => Assert.Throws<InvalidOperationException>(() => header.Left = next));
+        }
+        else
+        {
+            using var session = BindingManager.Current.StartTracking();
+            _ = state.Value;
+            Assert.Throws<InvalidOperationException>(() => header.Left = next);
+        }
+
+        Assert.AreSame(current, header.Left);
+        Assert.AreSame(header, current.Parent);
+        Assert.IsNull(next.Parent);
+
+        header.Left = next;
+        app.Settle();
+        Assert.AreEqual("next", app.Row(0));
     }
 
     [TestMethod]

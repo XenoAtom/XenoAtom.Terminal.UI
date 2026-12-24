@@ -484,7 +484,7 @@ public abstract partial class Visual : DispatcherObject, IVisualElement, ITracke
     /// </summary>
     /// <remarks>
     /// The new child is checked before anything changes: when it cannot be attached, the field and the current child
-    /// are left as they were. The setters generated for <c>[Bindable]</c> visual properties use this method.
+    /// are left as they were. For a bindable property, use the overload with an accessor.
     /// </remarks>
     /// <typeparam name="T">The type of the child visual.</typeparam>
     /// <param name="field">The field that stores the child.</param>
@@ -521,6 +521,42 @@ public abstract partial class Visual : DispatcherObject, IVisualElement, ITracke
             AttachVerifiedChild(child);
         }
 
+        return true;
+    }
+
+    /// <summary>
+    /// Replaces the child visual stored in the backing field of a bindable property of this instance, and notifies the change.
+    /// </summary>
+    /// <remarks>
+    /// Everything is checked before anything changes, the values that are bound to the property included: when the child is refused,
+    /// the field, the current child and these values are left as they were. The setters generated for <c>[Bindable]</c> visual
+    /// properties use this method.
+    /// </remarks>
+    /// <typeparam name="T">The type of the child visual.</typeparam>
+    /// <param name="field">The field that stores the child.</param>
+    /// <param name="child">The new child, or <see langword="null"/> for none.</param>
+    /// <param name="accessor">The accessor describing the property.</param>
+    /// <returns>
+    /// <see langword="true"/> when the child changed; <see langword="false"/> when <paramref name="field"/> already
+    /// held <paramref name="child"/>.
+    /// </returns>
+    /// <exception cref="ArgumentNullException"><paramref name="accessor"/> is <see langword="null"/>.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// <paramref name="child"/> already has a parent, is this instance or one of its ancestors, or belongs to an app on another thread;
+    /// or the running scope may not write the property or a value that is bound to it, or one of them belongs to another thread.
+    /// </exception>
+    protected bool ReplaceChild<T>(ref T field, T child, BindingAccessor<T> accessor) where T : Visual?
+    {
+        ArgumentNullException.ThrowIfNull(accessor);
+        if (ReferenceEquals(field, child))
+        {
+            return false;
+        }
+
+        var manager = BindingManager.Current;
+        manager.VerifyWrite(this, accessor);
+        ReplaceChild(ref field, child);
+        manager.NotifyValueChanged(this, accessor);
         return true;
     }
 

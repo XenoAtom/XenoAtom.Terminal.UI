@@ -40,6 +40,9 @@ public sealed class BindableAttribute : Attribute
     /// that has to stay within the size of a content. The run reads the property again after the write and goes on with the new
     /// value. A run that does not read it again is repeated, and so is an outer one that has read the old value.
     /// </para>
+    /// <para>
+    /// A property that holds a child visual always allows it, unless <see cref="NoVisualAttach"/> is set.
+    /// </para>
     /// </remarks>
     public bool AllowReadThenWrite { get; set; }
 }

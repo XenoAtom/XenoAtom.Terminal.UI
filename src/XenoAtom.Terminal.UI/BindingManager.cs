@@ -146,8 +146,7 @@ public sealed class BindingManager
 
         // The source of a bound value has changed already, and its write was refused if this one had to be.
         var boundValues = GetBoundValues(owner);
-        var isSynchronized = ReferenceEquals(owner, _synchronizedOwner) && ReferenceEquals(accessor, _synchronizedAccessor);
-        if (!isSynchronized && ((isTracked && tracking is not null) || boundValues is not null))
+        if (!IsSynchronized(owner, accessor) && ((isTracked && tracking is not null) || boundValues is not null))
         {
             VerifyWrite(isSuppressed ? null : tracking, binding, boundValues);
         }
@@ -171,6 +170,12 @@ public sealed class BindingManager
 
         return true;
     }
+
+    /// <summary>
+    /// Gets a value indicating whether a value is being set to the one it is bound to. The write of the source was checked with it.
+    /// </summary>
+    private bool IsSynchronized(object owner, BindingAccessor accessor)
+        => ReferenceEquals(owner, _synchronizedOwner) && ReferenceEquals(accessor, _synchronizedAccessor);
 
     /// <summary>
     /// Checks a write before the value changes: one that is refused leaves the property, and all that is bound to it, as they were.
@@ -229,7 +234,7 @@ public sealed class BindingManager
     }
 
     /// <summary>
-    /// Checks a write that its owner is about to notify, for an owner that changes several values at once.
+    /// Checks a write that its owner is about to make and to notify, for an owner that changes more than one backing field.
     /// </summary>
     /// <exception cref="InvalidOperationException">
     /// The running scope may not write the value or one that is bound to it, or one of them belongs to another thread.
@@ -237,7 +242,10 @@ public sealed class BindingManager
     internal void VerifyWrite(object owner, BindingAccessor accessor)
     {
         VerifyWriteAccess(owner, accessor);
-        VerifyWrite(Volatile.Read(ref _suppressWriteTrackingCount) == 0 ? _tracking : null, new Binding(owner, accessor), GetBoundValues(owner));
+        if (!IsSynchronized(owner, accessor))
+        {
+            VerifyWrite(Volatile.Read(ref _suppressWriteTrackingCount) == 0 ? _tracking : null, new Binding(owner, accessor), GetBoundValues(owner));
+        }
     }
 
     /// <summary>
