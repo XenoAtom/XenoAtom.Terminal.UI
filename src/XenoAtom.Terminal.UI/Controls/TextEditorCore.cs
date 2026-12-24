@@ -163,6 +163,7 @@ internal sealed partial class TextEditorCore
 
     public void SetCaretIndex(int value, in TextEditorOptions options)
     {
+        var previous = (_caretIndex, _selectionAnchor, _selectionEnd, _wrappedLineBoundaryMove);
         var text = GetText().AsSpan();
         var textLength = text.Length;
         _caretIndex = NormalizeIndexToTextElementBoundary(text, Math.Clamp(value, 0, textLength));
@@ -170,7 +171,12 @@ internal sealed partial class TextEditorCore
         _preferredColumn = -1;
         ResetWrappedLineBoundaryMove();
         EnsureCaretVisible(options);
-        StateChanged.Raise();
+
+        // An update may read the selection and set the caret each time it runs.
+        if ((_caretIndex, _selectionAnchor, _selectionEnd, _wrappedLineBoundaryMove) != previous)
+        {
+            StateChanged.Raise();
+        }
     }
 
     private string GetText()

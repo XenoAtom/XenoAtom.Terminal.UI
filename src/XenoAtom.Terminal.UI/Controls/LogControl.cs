@@ -38,7 +38,8 @@ public sealed partial class LogControl : Visual, ISelectionOwner
     private readonly LayoutTrigger _matchesChanged;
     private readonly LayoutTrigger _selectionChanged;
 
-    private readonly List<LogMatch> _matches;
+    private List<LogMatch> _matches;
+    private List<LogMatch> _previousMatches;
     private List<LogMatch>?[]? _matchesByEntry;
     private int _activeMatchIndex;
     private string? _searchError;
@@ -67,6 +68,7 @@ public sealed partial class LogControl : Visual, ISelectionOwner
         _matchesChanged = new LayoutTrigger(this, "Matches");
         _selectionChanged = new LayoutTrigger(this, "Selection");
         _matches = new List<LogMatch>(16);
+        _previousMatches = new List<LogMatch>(16);
         _activeMatchIndex = -1;
 
         _content = new LogContentVisual(this);
@@ -241,6 +243,9 @@ public sealed partial class LogControl : Visual, ISelectionOwner
     public void ScrollToTail()
     {
         VerifyAccess();
+
+        // An update that calls this must not depend on the selection and the offset: it would take back what the user does next.
+        using var _ = BindingManager.Current.SuppressReadTracking();
         ClearSelection();
         _clearSelectionOnNextFollowTailAppend = false;
         _resumeFollowTailAtTail = false;
@@ -352,8 +357,18 @@ public sealed partial class LogControl : Visual, ISelectionOwner
     public void Search(string searchText)
     {
         VerifyAccess();
-        SearchText = searchText;
-        // SearchText may be bound; ensure we still compute locally.
+        var bulk = _bulkUpdatingSearchFlags;
+        _bulkUpdatingSearchFlags = true;
+        try
+        {
+            SearchText = searchText;
+        }
+        finally
+        {
+            _bulkUpdatingSearchFlags = bulk;
+        }
+
+        // Also for the same text: the first match is active again.
         RebuildMatches();
     }
 
@@ -421,6 +436,22 @@ public sealed partial class LogControl : Visual, ISelectionOwner
 
     partial void OnMaxCapacityChanging(ref int value) => ArgumentOutOfRangeException.ThrowIfNegative(value);
 
+    partial void OnSearchTextChanged(string? value) => OnSearchChanged();
+
+    partial void OnSearchCaseSensitiveChanged(bool value) => OnSearchChanged();
+
+    partial void OnSearchWholeWordChanged(bool value) => OnSearchChanged();
+
+    partial void OnSearchRegexChanged(bool value) => OnSearchChanged();
+
+    private void OnSearchChanged()
+    {
+        if (!_bulkUpdatingSearchFlags)
+        {
+            RebuildMatches();
+        }
+    }
+
     partial void OnFollowTailChanged(bool value)
     {
         if (!value)
@@ -435,18 +466,13 @@ public sealed partial class LogControl : Visual, ISelectionOwner
         }
 
         _resumeFollowTailAtTail = false;
-        _clearSelectionOnNextFollowTailAppend = HasSelection;
+        _clearSelectionOnNextFollowTailAppend = _selection is { IsEmpty: false };
     }
 
     /// <inheritdoc/>
     protected override void PrepareChildren()
     {
         _scrollViewer.HorizontalScrollEnabled = !WrapText;
-
-        if (_bulkUpdatingSearchFlags) return;
-
-        // Reflow changes line wrapping and match positions; rebuild match table.
-        //RebuildMatches();
     }
 
     /// <inheritdoc/>
@@ -863,6 +889,8 @@ public sealed partial class LogControl : Visual, ISelectionOwner
     {
         using var _ = BindingManager.Current.SuppressReadTracking();
 
+        var (previousError, previousActiveMatchIndex) = (_searchError, _activeMatchIndex);
+        (_matches, _previousMatches) = (_previousMatches, _matches);
         _searchError = null;
         _matches.Clear();
         _matchesByEntry = null;
@@ -890,7 +918,11 @@ public sealed partial class LogControl : Visual, ISelectionOwner
             }
         }
 
-        _matchesChanged.Raise();
+        // An update may read the matches and search each time it runs.
+        if (_activeMatchIndex != previousActiveMatchIndex || _searchError != previousError || !_matches.SequenceEqual(_previousMatches))
+        {
+            _matchesChanged.Raise();
+        }
     }
 
     private void BuildMatches(string query)

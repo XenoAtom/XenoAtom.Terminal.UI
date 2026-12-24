@@ -1666,6 +1666,8 @@ public sealed partial class CodeEditor : TextEditorBase, ITextEditorLineExtraRow
 
     private void SyncCaretLocation()
     {
+        // What moves the caret must not depend on where it is.
+        using var _ = BindingManager.Current.SuppressReadTracking();
         var snapshot = TextDocument.CurrentSnapshot;
         if (snapshot.LineCount == 0)
         {

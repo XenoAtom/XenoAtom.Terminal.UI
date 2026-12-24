@@ -49,6 +49,20 @@ public sealed class ControlStateTrackingTests
 
     [TestMethod]
     [DynamicData(nameof(SelectionOwners))]
+    public void SelectedText_IsFollowed(string name, Func<Visual> create)
+    {
+        var control = create();
+        var owner = (ISelectionOwner)control;
+        using var app = new LayoutTestApp(new VStack(new TextBlock(() => owner.TryCopySelection(out var text) ? text : "none"), control));
+
+        SelectWithTheMouse(app, control, 1);
+
+        Assert.IsTrue(owner.TryCopySelection(out var selected), name);
+        Assert.AreEqual(selected.TrimEnd(), app.Row(0), name);
+    }
+
+    [TestMethod]
+    [DynamicData(nameof(SelectionOwners))]
     public void ControlCreatedByAFactory_KeepsItsSelection(string name, Func<Visual> create)
     {
         var builds = 0;
@@ -161,6 +175,69 @@ public sealed class ControlStateTrackingTests
     }
 
     [TestMethod]
+    public void CaretSetByAnUpdate_CanBeMovedByTheUser()
+    {
+        var editor = new CodeEditor("abcdef");
+        var request = new State<int>(0);
+        using var app = new LayoutTestApp(new VStack(new TextBlock("updater").Update(_ => editor.CaretIndex = request.Value), editor));
+        app.App.Focus(editor);
+
+        request.Value = 2;
+        app.Settle();
+        app.SendKey(TerminalKey.Right);
+
+        Assert.AreEqual(3, editor.CaretIndex);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void UpdateThatSetsTheCaretWhereItIs_Settles(bool isCodeEditor)
+    {
+        TextEditorBase editor = isCodeEditor ? new CodeEditor("abcdef") : new TextBox("abcdef");
+        var runs = 0;
+        var updater = new TextBlock("updater").Update(_ =>
+        {
+            runs++;
+            if (!editor.HasSelection)
+            {
+                editor.CaretIndex = 2;
+            }
+        });
+        using var app = new LayoutTestApp(new VStack(updater, editor));
+
+        Assert.IsLessThanOrEqualTo(2, runs);
+        Assert.IsFalse(app.App.GetFrameDiagnostics().IsLayoutUnsettled);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void StateReadByAnApp_IsNotChangedByAnotherThread(bool isLog)
+    {
+        var log = CreateLog("hello hello");
+        var editor = new TextBox("hello hello");
+        editor.Measure(new Size(20, 1));
+        using var app = new LayoutTestApp(new TextBlock(() => $"{log.MatchCount} {editor.CaretIndex}"));
+
+        TestThreads.Run(() => Assert.ThrowsExactly<InvalidOperationException>(() =>
+        {
+            if (isLog)
+            {
+                log.Search("hello");
+            }
+            else
+            {
+                editor.CaretIndex = 3;
+            }
+        }));
+
+        Assert.AreEqual(0, log.MatchCount);
+        Assert.IsNull(log.SearchText);
+        Assert.AreEqual(0, editor.CaretIndex);
+    }
+
+    [TestMethod]
     public void MatchesOfALog_AreFollowed()
     {
         var log = CreateLog("one", "two", "one");
@@ -178,6 +255,70 @@ public sealed class ControlStateTrackingTests
         log.AppendLine("one more");
         app.Settle();
         Assert.AreEqual("match 1 of 3", app.Row(0));
+    }
+
+    [TestMethod]
+    public void MatchesOfALog_FollowEveryPropertyOfTheSearch()
+    {
+        var log = CreateLog("one two One", "someone");
+        using var app = new LayoutTestApp(new VStack(new TextBlock(() => $"{log.MatchCount} matches"), log));
+
+        Check(3, () => log.SearchText = "one");
+        Check(2, () => log.SearchCaseSensitive = true);
+        Check(1, () => log.SearchWholeWord = true);
+        Check(0, () => log.SearchText = "o.e|two");
+        Check(2, () => log.SearchRegex = true);
+        Check(3, () => log.SearchOptions = LogSearchOptions.Regex | LogSearchOptions.WholeWord);
+        Check(0, () => log.SearchText = null);
+
+        void Check(int expected, Action change)
+        {
+            change();
+            Assert.AreEqual(expected, log.MatchCount);
+            app.Settle();
+            Assert.AreEqual($"{expected} matches", app.Row(0));
+        }
+    }
+
+    [TestMethod]
+    public void UpdateThatSearchesWhatIsNotThere_Settles()
+    {
+        var log = CreateLog("one");
+        var runs = 0;
+        var updater = new TextBlock("updater").Update(_ =>
+        {
+            runs++;
+            if (log.MatchCount == 0)
+            {
+                log.Search("missing");
+            }
+        });
+        using var app = new LayoutTestApp(new VStack(updater, log));
+
+        Assert.IsLessThanOrEqualTo(2, runs);
+        Assert.IsFalse(app.App.GetFrameDiagnostics().IsLayoutUnsettled);
+    }
+
+    [TestMethod]
+    public void LogScrolledToItsTailByAnUpdate_KeepsALaterSelection()
+    {
+        var scroll = new State<bool>(false);
+        var log = CreateLog("Hello world");
+        log.FollowTail = false;
+        var updater = new TextBlock("updater").Update(_ =>
+        {
+            if (scroll.Value)
+            {
+                log.ScrollToTail();
+            }
+        });
+        using var app = new LayoutTestApp(new VStack(updater, log));
+
+        scroll.Value = true;
+        app.Settle();
+        SelectWithTheMouse(app, log, 1);
+
+        Assert.IsTrue(log.HasSelection);
     }
 
     [TestMethod]

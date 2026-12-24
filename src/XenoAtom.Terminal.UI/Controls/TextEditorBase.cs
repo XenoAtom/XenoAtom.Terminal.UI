@@ -320,11 +320,15 @@ public abstract partial class TextEditorBase : Visual, ICursorProvider, IScrolla
     /// <summary>
     /// Gets or sets the caret index in the document.
     /// </summary>
+    /// <remarks>An update that sets the caret does not depend on it: the user can move the caret afterwards.</remarks>
+    /// <exception cref="InvalidOperationException">The caret is set on another thread than the one of the app.</exception>
     public int CaretIndex
     {
         get => TrackedCore.CaretIndex;
         set
         {
+            VerifyAccess();
+            using var _ = BindingManager.Current.SuppressReadTracking();
             _requestedCaretIndex = value;
             _core.SetCaretIndex(value, BuildEditorOptions());
             SyncEditorStateFromCore();
@@ -366,11 +370,12 @@ public abstract partial class TextEditorBase : Visual, ICursorProvider, IScrolla
 
     void ISelectionOwner.ClearSelection()
     {
+        VerifyAccess();
         _core.ClearSelectionForSelectionOwner();
     }
 
     /// <inheritdoc />
-    public bool TryCopySelection(out string text) => _core.TryGetSelectionText(out text);
+    public bool TryCopySelection(out string text) => TrackedCore.TryGetSelectionText(out text);
 
     /// <summary>
     /// Gets a value indicating whether this editor is single-line.
