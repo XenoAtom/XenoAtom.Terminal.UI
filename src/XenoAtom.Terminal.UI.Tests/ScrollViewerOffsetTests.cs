@@ -227,6 +227,26 @@ public sealed class ScrollViewerOffsetTests
     }
 
     [TestMethod]
+    public void ContentScrolledBackInTheLayoutThatCorrectsABoundOffset_WritesNothing()
+    {
+        var content = CreateContent(withModel: true);
+        var model = ((IScrollable)content).Scroll;
+        model.SetExtent(10, 60);
+        model.SetViewport(10, 6);
+        model.SetOffset(0, 8);
+        var viewer = new ScrollViewer(content);
+        viewer.BindVerticalOffset(new Binding<int>(new object(), new BindingAccessor<int>("Zero", static _ => 0, setter: null)));
+        using (BindingManager.Current.StartTracking())
+        {
+            viewer.Measure(new Size(20, 6));
+            model.SetOffset(0, 0);
+        }
+
+        Assert.AreEqual(0, model.OffsetY);
+        Assert.AreEqual(0, viewer.VerticalOffset);
+    }
+
+    [TestMethod]
     public void OffsetOfTheContent_IsTakenBeforeTheFirstArrange()
     {
         var list = (ListBox<string>)CreateContent(withModel: true);

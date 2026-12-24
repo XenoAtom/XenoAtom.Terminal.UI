@@ -896,10 +896,11 @@ public sealed partial class ScrollViewer : Visual
         // The value belongs to someone else as well, who may have read it in this layout. Its write repeats the layout.
         BindingManager.Current.RunAfterTracking(() =>
         {
-            if (offset.GetValue() == current)
+            // The content may have been scrolled since, also back to the value.
+            var latest = _contentScrollModel is { } scrollModel ? getContentOffset(scrollModel) : corrected;
+            if (latest != current && offset.GetValue() == current)
             {
-                // The content may have been scrolled since.
-                offset.SetValue(_contentScrollModel is { } scrollModel ? getContentOffset(scrollModel) : corrected);
+                offset.SetValue(latest);
             }
         });
     }
