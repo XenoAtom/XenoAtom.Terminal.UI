@@ -2,6 +2,8 @@
 // Licensed under the BSD-Clause 2 license.
 // See license.txt file in the project root for full license information.
 
+using XenoAtom.Terminal.UI.Controls;
+
 namespace XenoAtom.Terminal.UI.Tests;
 
 /// <summary>
@@ -51,7 +53,7 @@ public sealed class BindingManagerTrackingTests
     public void RefusedWrite_CanBeRepeatedAfterTheRun()
     {
         var source = new State<string?>("before");
-        var target = new Controls.TextBlock(source);
+        var target = new TextBlock(source);
         using (BindingManager.Current.StartTracking())
         {
             _ = source.Value;
@@ -61,6 +63,80 @@ public sealed class BindingManagerTrackingTests
         source.Value = "after";
 
         Assert.AreEqual("after", target.Text);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void WriteOfTheSourceOfAValueReadBefore_IsRefusedAsAWhole(bool throughTheTarget)
+    {
+        var source = new State<string?>("before");
+        var target = new TextBlock(source);
+        using var app = new LayoutTestApp(target);
+        using (BindingManager.Current.StartTracking())
+        {
+            _ = target.Text;
+
+            var exception = Assert.Throws<InvalidOperationException>(() => Write("after"));
+
+            Assert.Contains("TextBlock.Text", exception.Message);
+        }
+
+        Assert.AreEqual("before", source.Value);
+        Assert.AreEqual("before", target.Text);
+
+        Write("after");
+        app.Settle();
+        Assert.AreEqual("after", target.Text);
+        Assert.AreEqual("after", app.Row(0));
+
+        void Write(string value)
+        {
+            if (throughTheTarget)
+            {
+                target.Text = value;
+            }
+            else
+            {
+                source.Value = value;
+            }
+        }
+    }
+
+    [TestMethod]
+    public void WriteOfTheSourceOfTheSourceOfAValueReadBefore_IsRefusedAsAWhole()
+    {
+        var source = new State<string?>("before");
+        var middle = new TextBlock(source);
+        var target = new TextBlock(((TextBlock.IBindings)middle).Text);
+        using var app = new LayoutTestApp(new VStack(middle, target));
+        using (BindingManager.Current.StartTracking())
+        {
+            _ = target.Text;
+            Assert.Throws<InvalidOperationException>(() => source.Value = "after");
+        }
+
+        Assert.AreEqual("before", source.Value);
+        Assert.AreEqual("before", middle.Text);
+    }
+
+    [TestMethod]
+    public void NotificationOfASource_MakesTheRunThatReadTheTargetOutOfDate()
+    {
+        // The source has changed already, so its target follows whatever has read it.
+        var source = new NotifyingSource();
+        var target = new TextBlock(new Binding<string?>(source, NotifyingSource.Accessor));
+        using var app = new LayoutTestApp(target);
+        var manager = BindingManager.Current;
+        using var session = manager.StartTracking();
+        _ = target.Text;
+        var beforeWrite = manager.Clock;
+
+        source.Set("after");
+
+        Assert.AreEqual("after", target.Text);
+        Assert.IsLessThanOrEqualTo(beforeWrite + 1, manager.GetRunStamp());
+        Assert.IsGreaterThan(manager.GetRunStamp(), manager.Clock);
     }
 
     [TestMethod]
@@ -119,5 +195,19 @@ public sealed class BindingManagerTrackingTests
         }
 
         Assert.AreEqual(1, state.Value);
+    }
+
+    /// <summary>A source that keeps its value itself.</summary>
+    private sealed class NotifyingSource
+    {
+        public static readonly BindingAccessor<string?> Accessor = new("Value", static source => ((NotifyingSource)source)._value, setter: null);
+
+        private string? _value = "before";
+
+        public void Set(string value)
+        {
+            _value = value;
+            BindingManager.Current.NotifyValueChanged(this, Accessor);
+        }
     }
 }

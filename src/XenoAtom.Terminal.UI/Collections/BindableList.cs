@@ -112,7 +112,7 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
             _onRemoving?.Invoke(old);
 
             _items[index] = value;
-            BindingManager.Current.NotifyValueChanged(_owner, _accessor);
+            BindingManager.Current.NotifyListChanged(_owner, _accessor);
         }
     }
 
@@ -127,7 +127,7 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
         TrackMutation();
         _onAdding?.Invoke(item);
         _items.Add(item);
-        BindingManager.Current.NotifyValueChanged(_owner, _accessor);
+        BindingManager.Current.NotifyListChanged(_owner, _accessor);
     }
 
     /// <summary>
@@ -150,7 +150,7 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
             _items.Add(item);
         }
 
-        BindingManager.Current.NotifyValueChanged(_owner, _accessor);
+        BindingManager.Current.NotifyListChanged(_owner, _accessor);
     }
 
     /// <summary>
@@ -178,7 +178,7 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
             _items.Add(item);
         }
 
-        BindingManager.Current.NotifyValueChanged(_owner, _accessor);
+        BindingManager.Current.NotifyListChanged(_owner, _accessor);
     }
 
     /// <inheritdoc />
@@ -199,7 +199,7 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
         }
 
         _items.Clear();
-        BindingManager.Current.NotifyValueChanged(_owner, _accessor);
+        BindingManager.Current.NotifyListChanged(_owner, _accessor);
     }
 
     /// <inheritdoc />
@@ -245,7 +245,7 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
         TrackMutation();
         _onAdding?.Invoke(item);
         _items.Insert(index, item);
-        BindingManager.Current.NotifyValueChanged(_owner, _accessor);
+        BindingManager.Current.NotifyListChanged(_owner, _accessor);
     }
 
     /// <inheritdoc />
@@ -268,7 +268,7 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
         TrackMutation();
         _onRemoving?.Invoke(item);
         _items.RemoveAt(index);
-        BindingManager.Current.NotifyValueChanged(_owner, _accessor);
+        BindingManager.Current.NotifyListChanged(_owner, _accessor);
     }
 
     /// <summary>
@@ -301,7 +301,7 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
         }
 
         _items.RemoveRange(index, count);
-        BindingManager.Current.NotifyValueChanged(_owner, _accessor);
+        BindingManager.Current.NotifyListChanged(_owner, _accessor);
     }
 
     /// <summary>
@@ -320,7 +320,7 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
         var item = _items[oldIndex];
         _items.RemoveAt(oldIndex);
         _items.Insert(newIndex, item);
-        BindingManager.Current.NotifyValueChanged(_owner, _accessor);
+        BindingManager.Current.NotifyListChanged(_owner, _accessor);
     }
 
     void IDynamicUpdateResettable.ResetForDynamicUpdate() => ResetForDynamicUpdate();

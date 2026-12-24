@@ -71,6 +71,10 @@ public sealed class BindingManager
     private int _suppressReadTrackingCount;
     private int _suppressWriteTrackingCount;
 
+    // The bound value that is being synchronized with its source.
+    private object? _synchronizedOwner;
+    private BindingAccessor? _synchronizedAccessor;
+
     /// <summary>
     /// Gets the number of writes notified so far on this thread. It orders the writes and the runs that read them.
     /// </summary>
@@ -80,7 +84,24 @@ public sealed class BindingManager
     /// Gets the stamp of the tracking scope that is about to end: the last value of <see cref="Clock"/> at which everything that
     /// the scope has read was up to date.
     /// </summary>
-    internal long GetRunStamp() => _tracking?.GetRunStamp() ?? _clock;
+    internal long GetRunStamp() => GetRunStamp(out _);
+
+    /// <summary>
+    /// Gets the stamp of the tracking scope that is about to end, as <see cref="GetRunStamp()"/>.
+    /// </summary>
+    /// <param name="hasOnlyMissedLists">
+    /// Set to <see langword="true"/> when the scope is out of date for no other reason than a list that it has read and changed.
+    /// </param>
+    internal long GetRunStamp(out bool hasOnlyMissedLists)
+    {
+        if (_tracking is not null)
+        {
+            return _tracking.GetRunStamp(out hasOnlyMissedLists);
+        }
+
+        hasOnlyMissedLists = false;
+        return _clock;
+    }
 
     /// <summary>
     /// Gets a value indicating whether a dependency-tracking scope is currently active.
@@ -127,11 +148,54 @@ public sealed class BindingManager
             return true;
         }
 
-        // Before the value changes: a write that the running scope may not make leaves the property as it was.
-        _tracking?.RegisterWrite(owner, accessor);
+        if (_tracking is { } tracking)
+        {
+            RegisterWrite(tracking, new Binding(owner, accessor));
+        }
+
         backingField = value;
         RaiseValueChanged(new Binding(owner, accessor));
         return true;
+    }
+
+    /// <summary>
+    /// Registers a write of the running scope before the value changes: a write that the scope may not make leaves the property,
+    /// and all that is bound to it, as they were.
+    /// </summary>
+    private void RegisterWrite(TrackingContext tracking, Binding binding)
+    {
+        // The source of a bound value has changed already, and its write was refused if this one had to be.
+        var isSynchronized = ReferenceEquals(binding.Owner, _synchronizedOwner) && ReferenceEquals(binding.Accessor, _synchronizedAccessor);
+        if (!isSynchronized)
+        {
+            tracking.VerifyWrite(binding);
+            VerifyWriteOfBoundValues(tracking, binding, depth: 0);
+        }
+
+        tracking.RegisterWrite(binding);
+    }
+
+    private static void VerifyWriteOfBoundValues(TrackingContext tracking, Binding source, int depth)
+    {
+        // Values can be bound in a circle.
+        const int MaxDepth = 16;
+        if (depth == MaxDepth || !_boundSubscriptions.TryGetValue(source.Owner, out var subscriptions))
+        {
+            return;
+        }
+
+        for (var i = 0; subscriptions.TryGetTarget(source.Accessor, i, out var target); i++)
+        {
+            if (target.Owner is not { } targetOwner)
+            {
+                continue;
+            }
+
+            VerifyWriteAccess(targetOwner, target.Accessor);
+            var binding = new Binding(targetOwner, target.Accessor);
+            tracking.VerifyWrite(binding);
+            VerifyWriteOfBoundValues(tracking, binding, depth + 1);
+        }
     }
 
     /// <summary>
@@ -169,6 +233,11 @@ public sealed class BindingManager
     /// </summary>
     internal bool IsRunning(Visual visual, TerminalApp.DependencyKind phase)
         => _tracking is { } tracking && ReferenceEquals(tracking.Visual, visual) && tracking.Phase == phase;
+
+    /// <summary>
+    /// Gets a value indicating whether the innermost tracking scope is a phase of any visual.
+    /// </summary>
+    internal bool IsRunning(TerminalApp.DependencyKind phase) => _tracking is { Visual: not null } tracking && tracking.Phase == phase;
 
     /// <summary>
     /// Gets a value indicating whether a tracking scope, the innermost or an outer one, is a phase of a visual.
@@ -407,7 +476,14 @@ public sealed class BindingManager
     /// </summary>
     /// <param name="owner">The owner instance.</param>
     /// <param name="accessor">The accessor describing the property.</param>
-    public void NotifyValueChanged(object owner, BindingAccessor accessor)
+    public void NotifyValueChanged(object owner, BindingAccessor accessor) => NotifyValueChanged(owner, accessor, isList: false);
+
+    /// <summary>
+    /// Notifies the UI that the items of a list have changed.
+    /// </summary>
+    internal void NotifyListChanged(object owner, BindingAccessor accessor) => NotifyValueChanged(owner, accessor, isList: true);
+
+    private void NotifyValueChanged(object owner, BindingAccessor accessor, bool isList)
     {
         ArgumentNullException.ThrowIfNull(accessor);
         VerifyWriteAccess(owner, accessor);
@@ -419,7 +495,7 @@ public sealed class BindingManager
             return;
         }
 
-        _tracking?.MarkMissedWrite(binding);
+        _tracking?.MarkMissedWrite(binding, isList);
         RaiseValueChanged(binding);
     }
 
@@ -627,8 +703,8 @@ public sealed class BindingManager
         // The reads of elements that were not attached, also part of _reads.
         private HashSet<Binding>? _unattachedReads;
 
-        // The value of Clock before the first write that made a read of this scope out of date.
-        private Dictionary<Binding, long>? _missedWrites;
+        // The writes that made a read of this scope out of date.
+        private Dictionary<Binding, MissedWrite>? _missedWrites;
 
         public TrackingContext(BindingManager owner)
         {
@@ -666,14 +742,16 @@ public sealed class BindingManager
             _missedWrites?.Clear();
         }
 
-        public long GetRunStamp()
+        public long GetRunStamp(out bool hasOnlyMissedLists)
         {
             var stamp = Owner._clock;
-            if (_missedWrites is { Count: > 0 })
+            hasOnlyMissedLists = _missedWrites is { Count: > 0 };
+            if (hasOnlyMissedLists)
             {
-                foreach (var before in _missedWrites.Values)
+                foreach (var write in _missedWrites!.Values)
                 {
-                    stamp = Math.Min(stamp, before);
+                    stamp = Math.Min(stamp, write.ClockBefore);
+                    hasOnlyMissedLists &= write.IsList;
                 }
             }
 
@@ -697,13 +775,13 @@ public sealed class BindingManager
         /// Records a write that no rule forbids, such as the change of a list or of an element that is not attached, for this scope
         /// and the outer ones that have read the old value. Their run is out of date from its start.
         /// </summary>
-        public void MarkMissedWrite(Binding binding)
+        public void MarkMissedWrite(Binding binding, bool isList = false)
         {
             for (var context = this; context is not null; context = context.Next)
             {
                 if (context._reads.Contains(binding))
                 {
-                    (context._missedWrites ??= new(BindingReferenceComparer.Instance)).TryAdd(binding, Owner._clock);
+                    (context._missedWrites ??= new(BindingReferenceComparer.Instance)).TryAdd(binding, new MissedWrite(Owner._clock, isList));
                 }
             }
         }
@@ -786,10 +864,12 @@ public sealed class BindingManager
             }
         }
 
-        public void RegisterWrite(object owner, BindingAccessor accessor)
+        /// <summary>
+        /// Checks that this scope may write a value.
+        /// </summary>
+        /// <exception cref="InvalidOperationException">This scope or an outer one has read the value.</exception>
+        public void VerifyWrite(Binding binding)
         {
-            var binding = new Binding(owner, accessor);
-            var isMissed = false;
             for (var context = this; context is not null; context = context.Next)
             {
                 if (!context._reads.Contains(binding))
@@ -798,34 +878,39 @@ public sealed class BindingManager
                 }
 
                 // An element that was not attached when it was read may have been attached since, and is set up now.
-                if (!context.WasUnattachedWhenRead(binding))
+                if (context.WasUnattachedWhenRead(binding))
                 {
-                    if (ReferenceEquals(context, this))
-                    {
-                        throw new InvalidOperationException($"Cannot read and then write `{owner.GetType().Name}.{accessor.Name}` within a same tracking context");
-                    }
-
-                    if (Owner.EnableDependencyLoopCheck)
-                    {
-                        throw new InvalidOperationException($"Dependency loop detected when writing `{owner.GetType().Name}.{accessor.Name}` which was already read in an upper tracking context `{context.Description}`");
-                    }
+                    continue;
                 }
 
-                isMissed = true;
-            }
+                if (ReferenceEquals(context, this))
+                {
+                    throw new InvalidOperationException($"Cannot read and then write `{binding.Owner.GetType().Name}.{binding.Accessor.Name}` within a same tracking context");
+                }
 
-            if (isMissed)
-            {
-                MarkMissedWrite(binding);
+                if (Owner.EnableDependencyLoopCheck)
+                {
+                    throw new InvalidOperationException($"Dependency loop detected when writing `{binding.Owner.GetType().Name}.{binding.Accessor.Name}` which was already read in an upper tracking context `{context.Description}`");
+                }
             }
+        }
 
+        public void RegisterWrite(Binding binding)
+        {
+            MarkMissedWrite(binding);
             _writes.Add(binding);
         }
+
+        /// <param name="ClockBefore">The value of <see cref="Clock"/> before the write.</param>
+        /// <param name="IsList">Whether the items of a list have changed.</param>
+        private readonly record struct MissedWrite(long ClockBefore, bool IsList);
     }
 
     private abstract class BoundValueSubscription
     {
         public abstract bool IsAlive { get; }
+
+        public abstract BoundTarget Target { get; }
 
         public abstract bool Matches(object targetOwner, BindingAccessor targetAccessor);
 
@@ -849,6 +934,8 @@ public sealed class BindingManager
 
         public override bool IsAlive => _targetOwner.TryGetTarget(out _);
 
+        public override BoundTarget Target => new(_targetOwner.TryGetTarget(out var owner) ? owner : null, _targetAccessor);
+
         public override bool Matches(object targetOwner, BindingAccessor targetAccessor)
         {
             if (!_targetOwner.TryGetTarget(out var currentTargetOwner))
@@ -866,16 +953,31 @@ public sealed class BindingManager
                 return false;
             }
 
+            var manager = Current;
             T value;
-            using (Current.SuppressReadTracking())
+            using (manager.SuppressReadTracking())
             {
                 value = _getSourceValue(sourceOwner);
             }
 
-            _applyValue(targetOwner, value);
+            var (outerOwner, outerAccessor) = (manager._synchronizedOwner, manager._synchronizedAccessor);
+            (manager._synchronizedOwner, manager._synchronizedAccessor) = (targetOwner, _targetAccessor);
+            try
+            {
+                _applyValue(targetOwner, value);
+            }
+            finally
+            {
+                (manager._synchronizedOwner, manager._synchronizedAccessor) = (outerOwner, outerAccessor);
+            }
+
             return true;
         }
     }
+
+    /// <param name="Owner">The owner of a bound value, or <see langword="null"/> when it does not exist anymore.</param>
+    /// <param name="Accessor">The accessor of the bound value.</param>
+    private readonly record struct BoundTarget(object? Owner, BindingAccessor Accessor);
 
     private sealed class SourceOwnerSubscriptions
     {
@@ -924,6 +1026,25 @@ public sealed class BindingManager
                     _subscriptionsByAccessor.Remove(accessor);
                 }
             }
+        }
+
+        /// <summary>
+        /// Gets a target that is bound to a property. The targets are numbered from 0.
+        /// </summary>
+        /// <returns><see langword="false"/> when there is no such target.</returns>
+        public bool TryGetTarget(BindingAccessor accessor, int index, out BoundTarget target)
+        {
+            lock (_lock)
+            {
+                if (_subscriptionsByAccessor.TryGetValue(accessor, out var subscriptions) && index < subscriptions.Count)
+                {
+                    target = subscriptions[index].Target;
+                    return true;
+                }
+            }
+
+            target = default;
+            return false;
         }
 
         public void Propagate(Binding binding)
