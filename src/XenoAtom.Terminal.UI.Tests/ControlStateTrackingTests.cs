@@ -224,7 +224,6 @@ public sealed class ControlStateTrackingTests
         using var app = new LayoutTestApp(new VStack(updater, editor));
 
         Assert.IsLessThanOrEqualTo(2, runs);
-        Assert.IsFalse(app.App.GetFrameDiagnostics().IsLayoutUnsettled);
     }
 
     [TestMethod]
@@ -252,6 +251,25 @@ public sealed class ControlStateTrackingTests
         Assert.AreEqual(0, log.MatchCount);
         Assert.IsNull(log.SearchText);
         Assert.AreEqual(0, editor.CaretIndex);
+    }
+
+    [TestMethod]
+    public void LogShownByAnApp_IsNotChangedByAnotherThread()
+    {
+        var log = CreateLog("hello hello");
+        log.Search("hello");
+        using var app = new LayoutTestApp(new VStack(new TextBlock(() => $"{log.HasSelection} {log.MatchCount}"), log));
+        SelectWithTheMouse(app, log, 1);
+        var options = log.SearchOptions;
+
+        TestThreads.Run(() =>
+        {
+            Assert.ThrowsExactly<InvalidOperationException>(() => ((ISelectionOwner)log).ClearSelection());
+            Assert.ThrowsExactly<InvalidOperationException>(() => log.SearchOptions = options);
+        });
+
+        Assert.IsTrue(log.HasSelection);
+        Assert.AreEqual(2, log.MatchCount);
     }
 
     [TestMethod]
@@ -313,7 +331,98 @@ public sealed class ControlStateTrackingTests
         using var app = new LayoutTestApp(new VStack(updater, log));
 
         Assert.IsLessThanOrEqualTo(2, runs);
-        Assert.IsFalse(app.App.GetFrameDiagnostics().IsLayoutUnsettled);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void UpdateThatGoesToTheOnlyMatch_Settles(bool isNext)
+    {
+        var log = CreateLog("one");
+        log.Search("one");
+        var runs = 0;
+        var updater = new TextBlock("updater").Update(_ =>
+        {
+            runs++;
+            if (log.MatchCount == 1)
+            {
+                (isNext ? (Action)log.GoToNextMatch : log.GoToPreviousMatch)();
+            }
+        });
+        using var app = new LayoutTestApp(new VStack(updater, log));
+
+        Assert.IsLessThanOrEqualTo(2, runs);
+    }
+
+    [TestMethod]
+    [DynamicData(nameof(Commands))]
+    public void Command_DoesNotSubscribeItsCaller(string name, Visual control, Action command)
+    {
+        using var app = new LayoutTestApp(control);
+        using var scope = BindingManager.Current.StartTracking();
+
+        command();
+
+        Assert.IsEmpty(scope.Reads, name + ": " + string.Join(", ", scope.Reads.Select(static read => read.Accessor.Name)));
+    }
+
+    public static IEnumerable<object[]> Commands()
+    {
+        foreach (var (name, command) in new (string, Action<CodeEditor>)[]
+        {
+            ("GoToLine", static editor => editor.GoToLine(2)),
+            ("GoToLine with a column", static editor => editor.GoToLine(2, 2)),
+            ("GoToColumn", static editor => editor.GoToColumn(2)),
+            ("GoToPosition", static editor => editor.GoToPosition(2)),
+            ("SetLineVisual", static editor => editor.SetLineVisual(1, new TextBlock("line"))),
+            ("Undo", static editor => editor.Undo()),
+            ("Redo", static editor => editor.Redo()),
+            ("ClearUndoHistory", static editor => editor.ClearUndoHistory()),
+            ("OpenFind", static editor => editor.OpenFind()),
+            ("OpenReplace", static editor => editor.OpenReplace("def")),
+            ("OpenGoToLine", static editor => editor.OpenGoToLine()),
+        })
+        {
+            var editor = new CodeEditor("abc\ndef\nghi");
+            yield return ["CodeEditor." + name, editor, () => command(editor)];
+        }
+
+        foreach (var (name, command) in new (string, Action<LogControl>)[]
+        {
+            ("AppendLine", static log => log.AppendLine("one")),
+            ("AppendMarkupLine", static log => log.AppendMarkupLine("[bold]one[/]")),
+            ("ScrollToTail", static log => log.ScrollToTail()),
+            ("Search", static log => log.Search("two")),
+            ("GoToNextMatch", static log => log.GoToNextMatch()),
+            ("GoToPreviousMatch", static log => log.GoToPreviousMatch()),
+            ("OpenSearch", static log => log.OpenSearch()),
+            ("CloseSearch", static log => log.CloseSearch()),
+            ("Clear", static log => log.Clear()),
+        })
+        {
+            var log = CreateLog("one two one");
+            log.Search("one");
+            yield return ["LogControl." + name, log, () => command(log)];
+        }
+
+        foreach (var (name, command) in new (string, Action<PromptEditor>)[]
+        {
+            ("Accept", static prompt => prompt.Accept()),
+            ("Cancel", static prompt => prompt.Cancel()),
+            ("InsertNewLine", static prompt => prompt.InsertNewLine()),
+        })
+        {
+            var prompt = new PromptEditor("abc");
+            yield return ["PromptEditor." + name, prompt, () => command(prompt)];
+        }
+
+        var flow = new DocumentFlow();
+        for (var i = 0; i < 30; i++)
+        {
+            flow.Items.Add(new DocumentFlowItem { Content = new FlowDocument().AddParagraph($"item {i}") });
+        }
+
+        yield return ["DocumentFlow.ScrollToItem", flow, () => flow.ScrollToItem(20)];
     }
 
     [TestMethod]

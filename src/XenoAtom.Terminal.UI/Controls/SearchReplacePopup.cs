@@ -274,6 +274,7 @@ public sealed partial class SearchReplacePopup : Visual
     private bool OpenCore(SearchReplaceMode mode, string? initialSearchText)
     {
         VerifyAccess();
+        using var _ = BindingManager.Current.SuppressReadTracking();
 
         if (mode == SearchReplaceMode.Replace && !_target.SupportsReplace)
         {

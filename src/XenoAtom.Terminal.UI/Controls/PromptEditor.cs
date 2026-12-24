@@ -665,6 +665,7 @@ public partial class PromptEditor : TextEditorBase
     /// </summary>
     public void Accept()
     {
+        using var _ = BindingManager.Current.SuppressReadTracking();
         CancelCompletion();
 
         var text = GetCachedText();
@@ -694,6 +695,7 @@ public partial class PromptEditor : TextEditorBase
     /// </summary>
     public void InsertNewLine()
     {
+        using var _ = BindingManager.Current.SuppressReadTracking();
         if (LineMode == PromptEditorLineMode.SingleLine)
         {
             return;

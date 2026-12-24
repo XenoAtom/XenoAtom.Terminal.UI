@@ -183,6 +183,7 @@ public sealed partial class LogControl : Visual, ISelectionOwner
         }
         set
         {
+            VerifyAccess();
             var bulk = _bulkUpdatingSearchFlags;
             _bulkUpdatingSearchFlags = true;
             try
@@ -259,7 +260,11 @@ public sealed partial class LogControl : Visual, ISelectionOwner
     public bool HasSelection => Selection is { IsEmpty: false };
 
     /// <inheritdoc />
-    void ISelectionOwner.ClearSelection() => ClearSelection();
+    void ISelectionOwner.ClearSelection()
+    {
+        VerifyAccess();
+        ClearSelection();
+    }
 
     /// <inheritdoc />
     public bool TryCopySelection(out string text) => TryGetSelectionText(out text);
@@ -383,9 +388,7 @@ public sealed partial class LogControl : Visual, ISelectionOwner
             return;
         }
 
-        _activeMatchIndex = _activeMatchIndex < 0 ? 0 : (_activeMatchIndex + 1) % _matches.Count;
-        ScrollToMatch(_activeMatchIndex);
-        _matchesChanged.Raise();
+        GoToMatch((_activeMatchIndex + 1) % _matches.Count);
     }
 
     /// <summary>
@@ -399,21 +402,23 @@ public sealed partial class LogControl : Visual, ISelectionOwner
             return;
         }
 
-        if (_activeMatchIndex < 0)
+        GoToMatch(_activeMatchIndex switch
         {
-            _activeMatchIndex = 0;
-        }
-        else
-        {
-            _activeMatchIndex--;
-            if (_activeMatchIndex < 0)
-            {
-                _activeMatchIndex = _matches.Count - 1;
-            }
-        }
+            < 0 => 0,
+            0 => _matches.Count - 1,
+            _ => _activeMatchIndex - 1,
+        });
+    }
 
-        ScrollToMatch(_activeMatchIndex);
-        _matchesChanged.Raise();
+    private void GoToMatch(int matchIndex)
+    {
+        var hasChanged = _activeMatchIndex != matchIndex;
+        _activeMatchIndex = matchIndex;
+        ScrollToMatch(matchIndex);
+        if (hasChanged)
+        {
+            _matchesChanged.Raise();
+        }
     }
 
     /// <summary>
@@ -422,6 +427,7 @@ public sealed partial class LogControl : Visual, ISelectionOwner
     public void OpenSearch()
     {
         VerifyAccess();
+        using var _ = BindingManager.Current.SuppressReadTracking();
         _searchPopup.OpenFind(SearchText);
     }
 

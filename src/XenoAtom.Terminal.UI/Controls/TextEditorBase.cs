@@ -689,6 +689,7 @@ public abstract partial class TextEditorBase : Visual, ICursorProvider, IScrolla
     /// </summary>
     public void Undo()
     {
+        using var _ = BindingManager.Current.SuppressReadTracking();
         _core.Undo(BuildEditorOptions());
         SyncEditorStateFromCore();
     }
@@ -698,6 +699,7 @@ public abstract partial class TextEditorBase : Visual, ICursorProvider, IScrolla
     /// </summary>
     public void Redo()
     {
+        using var _ = BindingManager.Current.SuppressReadTracking();
         _core.Redo(BuildEditorOptions());
         SyncEditorStateFromCore();
     }

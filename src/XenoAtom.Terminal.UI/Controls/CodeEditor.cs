@@ -909,6 +909,7 @@ public sealed partial class CodeEditor : TextEditorBase, ITextEditorLineExtraRow
     /// <param name="column">The one-based column number to navigate to.</param>
     public void GoToColumn(int column)
     {
+        using var _ = BindingManager.Current.SuppressReadTracking();
         var snapshot = TextDocument.CurrentSnapshot;
         if (snapshot.LineCount == 0)
         {
@@ -930,6 +931,7 @@ public sealed partial class CodeEditor : TextEditorBase, ITextEditorLineExtraRow
     /// <param name="column">The one-based column number to navigate to.</param>
     public void GoToLine(int line, int column)
     {
+        using var _ = BindingManager.Current.SuppressReadTracking();
         var snapshot = TextDocument.CurrentSnapshot;
         if (snapshot.LineCount == 0)
         {
@@ -1344,6 +1346,7 @@ public sealed partial class CodeEditor : TextEditorBase, ITextEditorLineExtraRow
 
     private void InvalidateLineVisualRows()
     {
+        using var _ = BindingManager.Current.SuppressReadTracking();
         _lineVisualRowsVersion = unchecked(_lineVisualRowsVersion + 1);
         _lineVisualPrefixRowsDirty = true;
         BuildVisibleLines();

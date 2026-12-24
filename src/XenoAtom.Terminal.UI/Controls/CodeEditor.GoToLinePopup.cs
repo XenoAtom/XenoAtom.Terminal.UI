@@ -51,6 +51,7 @@ internal sealed class CodeEditorGoToLinePopup
     public bool Open()
     {
         _owner.VerifyAccess();
+        using var _ = BindingManager.Current.SuppressReadTracking();
 
         _restoreCaretIndex = _owner.CaretIndex;
         _restoreCaretOnClose = false;
