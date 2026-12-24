@@ -35,18 +35,18 @@ public sealed partial class LogControl : Visual, ISelectionOwner
     private readonly SearchReplacePopup _searchPopup;
     private readonly BindableList<LogEntry> _entries;
     private readonly MarkupTextParser _markupParser;
+    private readonly LayoutTrigger _matchesChanged = new("Matches");
+    private readonly LayoutTrigger _selectionChanged = new("Selection");
 
     private readonly List<LogMatch> _matches;
     private List<LogMatch>?[]? _matchesByEntry;
     private int _activeMatchIndex;
-    private int _interactionVersionCounter;
     private string? _searchError;
     private Regex? _cachedSearchRegex;
     private string? _cachedSearchRegexPattern;
     private RegexOptions _cachedSearchRegexOptions;
 
-    private LogTextPosition? _selectionAnchor;
-    private LogTextPosition? _selectionActive;
+    private LogSelection? _selection;
     private bool _resumeFollowTailAtTail;
     private bool _clearSelectionOnNextFollowTailAppend;
     private bool _preserveFollowTailResumeState;
@@ -202,12 +202,26 @@ public sealed partial class LogControl : Visual, ISelectionOwner
     /// <summary>
     /// Gets the number of matches for the current search query.
     /// </summary>
-    public int MatchCount => _matches.Count;
+    public int MatchCount
+    {
+        get
+        {
+            _matchesChanged.Track();
+            return _matches.Count;
+        }
+    }
 
     /// <summary>
     /// Gets the active match index within <see cref="MatchCount"/>, or <c>-1</c> when there is no active match.
     /// </summary>
-    public int ActiveMatchIndex => _activeMatchIndex;
+    public int ActiveMatchIndex
+    {
+        get
+        {
+            _matchesChanged.Track();
+            return _activeMatchIndex;
+        }
+    }
 
     /// <summary>
     /// Gets or sets a value indicating whether appended entries keep the view pinned to the tail.
@@ -235,7 +249,7 @@ public sealed partial class LogControl : Visual, ISelectionOwner
     /// <summary>
     /// Gets a value indicating whether a selection is active.
     /// </summary>
-    public bool HasSelection => _selectionAnchor is not null && _selectionActive is not null && _selectionAnchor.Value != _selectionActive.Value;
+    public bool HasSelection => Selection is { IsEmpty: false };
 
     /// <inheritdoc />
     void ISelectionOwner.ClearSelection() => ClearSelection();
@@ -243,16 +257,21 @@ public sealed partial class LogControl : Visual, ISelectionOwner
     /// <inheritdoc />
     public bool TryCopySelection(out string text) => TryGetSelectionText(out text);
 
-    /// <summary>
-    /// Gets a bindable version number used to invalidate rendering when selection or search state changes.
-    /// </summary>
-    [Bindable]
-    internal partial int InteractionVersion { get; set; }
-
-    private void IncrementInteractionVersion()
+    private LogSelection? Selection
     {
-        _interactionVersionCounter++;
-        InteractionVersion = _interactionVersionCounter;
+        get
+        {
+            _selectionChanged.Track();
+            return _selection;
+        }
+        set
+        {
+            if (_selection != value)
+            {
+                _selection = value;
+                _selectionChanged.Raise();
+            }
+        }
     }
 
     internal LogEntryLayoutDiagnostics GetEntryLayoutDiagnostics(int entryIndex)
@@ -267,14 +286,7 @@ public sealed partial class LogControl : Visual, ISelectionOwner
     /// <param name="message">The message to append. Newlines are split into multiple entries.</param>
     public void AppendLine(string message)
     {
-        VerifyAccess();
-        if (string.IsNullOrEmpty(message))
-        {
-            AppendEntry(string.Empty, runs: null);
-            return;
-        }
-
-        AppendLinesCore(message.AsSpan(), isMarkup: false);
+        AppendLine(message, runs: null);
     }
 
     /// <summary>
@@ -285,26 +297,7 @@ public sealed partial class LogControl : Visual, ISelectionOwner
     public void AppendLine(string message, StyledRun[]? runs)
     {
         VerifyAccess();
-        AppendParsedTextAsLines(message ?? string.Empty, runs);
-        TrimToCapacity();
-        if (FollowTail)
-        {
-            if (_clearSelectionOnNextFollowTailAppend && HasSelection)
-            {
-                ClearSelection();
-            }
-
-            _clearSelectionOnNextFollowTailAppend = false;
-            if (!HasSelection)
-            {
-                _scrollViewer.VerticalOffset = int.MaxValue;
-            }
-        }
-
-        if (!string.IsNullOrEmpty(SearchText))
-        {
-            RebuildMatches();
-        }
+        AppendLinesCore(message ?? string.Empty, runs);
     }
 
     /// <summary>
@@ -314,7 +307,7 @@ public sealed partial class LogControl : Visual, ISelectionOwner
     public void AppendMarkupLine(string markup)
     {
         VerifyAccess();
-        AppendLinesCore((markup ?? string.Empty).AsSpan(), isMarkup: true);
+        AppendMarkupLinesCore(markup ?? string.Empty);
     }
 
     /// <summary>
@@ -324,7 +317,7 @@ public sealed partial class LogControl : Visual, ISelectionOwner
     public void AppendMarkupLine(ref AnsiMarkupInterpolatedStringHandler handler)
     {
         VerifyAccess();
-        AppendLinesCore(handler.WrittenSpan, isMarkup: true);
+        AppendMarkupLinesCore(handler.WrittenSpan.ToString());
     }
 
     /// <summary>
@@ -334,6 +327,8 @@ public sealed partial class LogControl : Visual, ISelectionOwner
     {
         VerifyAccess();
 
+        // An update that clears the log must not depend on the lines: it would clear those that come later.
+        using var _ = BindingManager.Current.SuppressReadTracking();
         if (_entries.Count == 0)
         {
             return;
@@ -373,7 +368,7 @@ public sealed partial class LogControl : Visual, ISelectionOwner
 
         _activeMatchIndex = _activeMatchIndex < 0 ? 0 : (_activeMatchIndex + 1) % _matches.Count;
         ScrollToMatch(_activeMatchIndex);
-        IncrementInteractionVersion();
+        _matchesChanged.Raise();
     }
 
     /// <summary>
@@ -401,7 +396,7 @@ public sealed partial class LogControl : Visual, ISelectionOwner
         }
 
         ScrollToMatch(_activeMatchIndex);
-        IncrementInteractionVersion();
+        _matchesChanged.Raise();
     }
 
     /// <summary>
@@ -535,9 +530,6 @@ public sealed partial class LogControl : Visual, ISelectionOwner
                 buffer.SetCell(x, y, new Rune(' '), background);
             }
         }
-
-        // Ensure selection/matches participate in dependency tracking for rendering.
-        _ = InteractionVersion;
     }
 
     /// <inheritdoc/>
@@ -648,10 +640,7 @@ public sealed partial class LogControl : Visual, ISelectionOwner
 
     private string GetSearchStatusText()
     {
-        // Ensure this participates in dependency tracking: search text/options and entries version affect matches.
-        _ = _entries.Version;
-        _ = InteractionVersion;
-
+        _matchesChanged.Track();
         if (string.IsNullOrEmpty(SearchText))
         {
             return "No search";
@@ -668,28 +657,17 @@ public sealed partial class LogControl : Visual, ISelectionOwner
 
     private string? GetSearchErrorText()
     {
-        _ = _entries.Version;
-        _ = InteractionVersion;
+        _matchesChanged.Track();
         return _searchError;
     }
 
-    private void AppendLinesCore(ReadOnlySpan<char> text, bool isMarkup)
+    private void AppendLinesCore(string text, StyledRun[]? runs)
     {
         // An update that appends a line must not depend on the lines and the offset, which this changes: it would append another.
         using var _ = BindingManager.Current.SuppressReadTracking();
 
         // Split the input into hard lines (Append*Line implies line semantics).
-        if (isMarkup)
-        {
-            var markup = text.ToString();
-            var parsed = _markupParser.Parse(markup, out var runs, GetTheme().GetMarkupStyles());
-            AppendParsedTextAsLines(parsed, runs);
-        }
-        else
-        {
-            AppendParsedTextAsLines(text.ToString(), runs: null);
-        }
-
+        AppendParsedTextAsLines(text, runs);
         TrimToCapacity();
         if (FollowTail)
         {
@@ -709,6 +687,14 @@ public sealed partial class LogControl : Visual, ISelectionOwner
         {
             RebuildMatches();
         }
+    }
+
+    private void AppendMarkupLinesCore(string markup)
+    {
+        // The same goes for the theme, whose styles the line keeps.
+        using var _ = BindingManager.Current.SuppressReadTracking();
+        var text = _markupParser.Parse(markup, out var runs, GetTheme().GetMarkupStyles());
+        AppendLinesCore(text, runs);
     }
 
     private void AppendParsedTextAsLines(string plainText, StyledRun[]? runs)
@@ -873,6 +859,8 @@ public sealed partial class LogControl : Visual, ISelectionOwner
 
     private void RebuildMatches()
     {
+        using var _ = BindingManager.Current.SuppressReadTracking();
+
         _searchError = null;
         _matches.Clear();
         _matchesByEntry = null;
@@ -900,7 +888,7 @@ public sealed partial class LogControl : Visual, ISelectionOwner
             }
         }
 
-        IncrementInteractionVersion();
+        _matchesChanged.Raise();
     }
 
     private void BuildMatches(string query)
@@ -1005,6 +993,7 @@ public sealed partial class LogControl : Visual, ISelectionOwner
             return;
         }
 
+        using var _ = BindingManager.Current.SuppressReadTracking();
         FollowTail = false;
         var match = _matches[matchIndex];
         if (!_content.TryGetContentLocation(match, out var row))
@@ -1035,26 +1024,14 @@ public sealed partial class LogControl : Visual, ISelectionOwner
             return;
         }
 
-        _selectionAnchor = new LogTextPosition(0, 0);
         var lastIndex = _entries.Count - 1;
-        _selectionActive = new LogTextPosition(lastIndex, _entries[lastIndex].Text.Length);
+        Selection = new LogSelection(new LogTextPosition(0, 0), new LogTextPosition(lastIndex, _entries[lastIndex].Text.Length));
         _resumeFollowTailAtTail = false;
         _clearSelectionOnNextFollowTailAppend = false;
         FollowTail = false;
-        IncrementInteractionVersion();
     }
 
-    private void ClearSelection()
-    {
-        if (_selectionAnchor is null && _selectionActive is null)
-        {
-            return;
-        }
-
-        _selectionAnchor = null;
-        _selectionActive = null;
-        IncrementInteractionVersion();
-    }
+    private void ClearSelection() => Selection = null;
 
     private void OnScrollViewerOffsetChanged(object? sender, ScrollValueChangedEventArgs e)
     {
@@ -1079,13 +1056,13 @@ public sealed partial class LogControl : Visual, ISelectionOwner
 
     private bool TryGetSelectionText(out string text)
     {
-        if (!HasSelection)
+        if (Selection is not { IsEmpty: false } selection)
         {
             text = string.Empty;
             return false;
         }
 
-        var (start, end) = GetOrderedSelection();
+        var (start, end) = selection.GetRange();
         var sb = new StringBuilder();
         for (var entryIndex = start.EntryIndex; entryIndex <= end.EntryIndex; entryIndex++)
         {
@@ -1113,24 +1090,17 @@ public sealed partial class LogControl : Visual, ISelectionOwner
         return true;
     }
 
-    private (LogTextPosition Start, LogTextPosition End) GetOrderedSelection()
-    {
-        var a = _selectionAnchor ?? default;
-        var b = _selectionActive ?? default;
-        return a.CompareTo(b) <= 0 ? (a, b) : (b, a);
-    }
-
     private bool TryGetSelectionForEntry(int entryIndex, out int start, out int end)
     {
         start = 0;
         end = 0;
 
-        if (!HasSelection)
+        if (Selection is not { IsEmpty: false } selection)
         {
             return false;
         }
 
-        var (s, e) = GetOrderedSelection();
+        var (s, e) = selection.GetRange();
         if (entryIndex < s.EntryIndex || entryIndex > e.EntryIndex)
         {
             return false;
@@ -1166,6 +1136,14 @@ public sealed partial class LogControl : Visual, ISelectionOwner
             var c = EntryIndex.CompareTo(other.EntryIndex);
             return c != 0 ? c : TextIndex.CompareTo(other.TextIndex);
         }
+    }
+
+    private readonly record struct LogSelection(LogTextPosition Anchor, LogTextPosition Active)
+    {
+        public bool IsEmpty => Anchor == Active;
+
+        public (LogTextPosition Start, LogTextPosition End) GetRange()
+            => Anchor.CompareTo(Active) <= 0 ? (Anchor, Active) : (Active, Anchor);
     }
 
     private sealed class LogSearchTarget : ISearchReplaceTarget
@@ -1256,8 +1234,8 @@ public sealed partial class LogControl : Visual, ISelectionOwner
                 ? Math.Max(1, maxWidth)
                 : GetPreferredWrapWidth();
 
+            // The size is kept up to date by the appends, without reading the entries again.
             _ = _owner._entries.Version;
-            _ = _owner.InteractionVersion;
 
             if (hasFiniteWrapWidth)
             {
@@ -1327,6 +1305,7 @@ public sealed partial class LogControl : Visual, ISelectionOwner
                 return;
             }
 
+            _owner._matchesChanged.Track();
             List<LogMatch>? matchList = null;
             var matchListIndex = 0;
             _ = _owner.TryGetMatchesForEntry(entryIndex, out matchList);
@@ -1399,24 +1378,14 @@ public sealed partial class LogControl : Visual, ISelectionOwner
 
             _owner.FollowTail = false;
 
-            if ((e.Modifiers & TerminalModifiers.Shift) != 0 && _owner._selectionAnchor is { } existingAnchor)
-            {
-                _owner._selectionAnchor = existingAnchor;
-                _owner._selectionActive = pos;
-            }
-            else
-            {
-                _owner._selectionAnchor = pos;
-                _owner._selectionActive = pos;
-            }
-
-            _owner.IncrementInteractionVersion();
+            var isExtending = (e.Modifiers & TerminalModifiers.Shift) != 0;
+            _owner.Selection = new LogSelection(isExtending && _owner.Selection is { } current ? current.Anchor : pos, pos);
             e.Handled = true;
         }
 
         protected override void OnPointerMoved(PointerEventArgs e)
         {
-            if (e.Kind != TerminalMouseKind.Drag || _owner._selectionAnchor is null)
+            if (e.Kind != TerminalMouseKind.Drag || _owner.Selection is not { } selection)
             {
                 return;
             }
@@ -1427,8 +1396,7 @@ public sealed partial class LogControl : Visual, ISelectionOwner
             }
 
             _owner.FollowTail = false;
-            _owner._selectionActive = pos;
-            _owner.IncrementInteractionVersion();
+            _owner.Selection = selection with { Active = pos };
             e.Handled = true;
         }
 

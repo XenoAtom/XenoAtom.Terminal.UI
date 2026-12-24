@@ -218,7 +218,8 @@ Highlight styles:
 - Matches use `LogControlSearchStyle.ResolveMatchStyle(theme)`.
 - Active match uses `LogControlSearchStyle.ResolveActiveMatchStyle(theme)`.
 
-The control uses an internal bindable `InteractionVersion` to invalidate rendering when selection/match state changes.
+A change of the selection or of the matches renders the content again without a layout. `HasSelection`, `MatchCount` and
+`ActiveMatchIndex` can be shown by other visuals.
 
 ## Input handling summary
 

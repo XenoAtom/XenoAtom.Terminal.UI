@@ -35,10 +35,7 @@ public sealed partial class Paragraph : Visual, ISelectionOwner
     private bool _spansDirty = true;
     private int _spansTextLength = -1;
     private Dictionary<string, ulong>? _hyperlinkTokenCache;
-    private int _selectionAnchor = -1;
-    private int _selectionActive = -1;
     private bool _isSelecting;
-    private int _interactionVersionCounter;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="Paragraph"/> class.
@@ -152,8 +149,9 @@ public sealed partial class Paragraph : Visual, ISelectionOwner
     [Bindable]
     public partial bool IsSelectable { get; set; }
 
-    [Bindable]
-    internal partial int InteractionVersion { get; set; }
+    // A run that has read HasSelection may change what is selected.
+    [Bindable(AllowReadThenWrite = true)]
+    private partial (int Anchor, int Active)? Selection { get; set; }
 
     partial void OnTextChanged(string? value)
     {
@@ -255,11 +253,9 @@ public sealed partial class Paragraph : Visual, ISelectionOwner
             return;
         }
 
-        _ = InteractionVersion;
-
         var text = Text ?? string.Empty;
         EnsureSpanCache(text.Length);
-        var hasSelection = TryGetOrderedSelection(text.Length, out var selectionStart, out var selectionEnd);
+        var hasSelection = TextSelectionUtility.TryGetRange(Selection, text.Length, out var selectionStart, out var selectionEnd);
         var selectionStyle = hasSelection ? GetTheme().SelectionStyle() : Style.None;
 
         _hyperlinkTokenCache?.Clear();
@@ -467,9 +463,9 @@ public sealed partial class Paragraph : Visual, ISelectionOwner
             SetSelection(start, end);
             _isSelecting = false;
         }
-        else if ((e.Modifiers & TerminalModifiers.Shift) != 0 && _selectionAnchor >= 0)
+        else if ((e.Modifiers & TerminalModifiers.Shift) != 0 && Selection is { Anchor: var anchor })
         {
-            SetSelection(_selectionAnchor, index);
+            SetSelection(anchor, index);
             _isSelecting = true;
         }
         else
@@ -491,14 +487,7 @@ public sealed partial class Paragraph : Visual, ISelectionOwner
 
         var text = Text ?? string.Empty;
         var index = GetTextIndexFromPosition(text, e.LocalX, e.LocalY);
-        if (_selectionAnchor < 0)
-        {
-            SetSelection(index, index);
-        }
-        else
-        {
-            SetSelection(_selectionAnchor, index);
-        }
+        SetSelection(Selection?.Anchor ?? index, index);
 
         e.Handled = true;
     }
@@ -515,14 +504,7 @@ public sealed partial class Paragraph : Visual, ISelectionOwner
         {
             var text = Text ?? string.Empty;
             var index = GetTextIndexFromPosition(text, e.LocalX, e.LocalY);
-            if (_selectionAnchor < 0)
-            {
-                SetSelection(index, index);
-            }
-            else
-            {
-                SetSelection(_selectionAnchor, index);
-            }
+            SetSelection(Selection?.Anchor ?? index, index);
         }
 
         _isSelecting = false;
@@ -1227,33 +1209,10 @@ public sealed partial class Paragraph : Visual, ISelectionOwner
         return Rune.IsLetterOrDigit(rune) || rune.Value == '_';
     }
 
-    private bool TryGetOrderedSelection(int textLength, out int start, out int end)
-    {
-        if (_selectionAnchor < 0 || _selectionActive < 0)
-        {
-            start = 0;
-            end = 0;
-            return false;
-        }
-
-        var anchor = Math.Clamp(_selectionAnchor, 0, textLength);
-        var active = Math.Clamp(_selectionActive, 0, textLength);
-        if (anchor == active)
-        {
-            start = 0;
-            end = 0;
-            return false;
-        }
-
-        start = Math.Min(anchor, active);
-        end = Math.Max(anchor, active);
-        return true;
-    }
-
     private bool TryGetSelectedText(out string selectedText)
     {
         var text = Text ?? string.Empty;
-        if (!TryGetOrderedSelection(text.Length, out var start, out var end))
+        if (!TextSelectionUtility.TryGetRange(Selection, text.Length, out var start, out var end))
         {
             selectedText = string.Empty;
             return false;
@@ -1264,7 +1223,7 @@ public sealed partial class Paragraph : Visual, ISelectionOwner
     }
 
     /// <inheritdoc />
-    public bool HasSelection => _selectionAnchor >= 0 && _selectionActive >= 0 && _selectionAnchor != _selectionActive;
+    public bool HasSelection => Selection is var (anchor, active) && anchor != active;
 
     /// <inheritdoc />
     void ISelectionOwner.ClearSelection() => ClearSelection();
@@ -1277,35 +1236,13 @@ public sealed partial class Paragraph : Visual, ISelectionOwner
         var textLength = (Text ?? string.Empty).Length;
         var normalizedAnchor = Math.Clamp(anchor, 0, textLength);
         var normalizedActive = Math.Clamp(active, 0, textLength);
-        if (_selectionAnchor == normalizedAnchor && _selectionActive == normalizedActive)
-        {
-            return;
-        }
-
-        _selectionAnchor = normalizedAnchor;
-        _selectionActive = normalizedActive;
-
-        IncrementInteractionVersion();
+        Selection = (normalizedAnchor, normalizedActive);
     }
 
     private void ClearSelection()
     {
         _isSelecting = false;
-        if (_selectionAnchor < 0 && _selectionActive < 0)
-        {
-            return;
-        }
-
-        _selectionAnchor = -1;
-        _selectionActive = -1;
-
-        IncrementInteractionVersion();
-    }
-
-    private void IncrementInteractionVersion()
-    {
-        _interactionVersionCounter++;
-        InteractionVersion = _interactionVersionCounter;
+        Selection = null;
     }
 
     private int GetIndent(bool isFirstLine)

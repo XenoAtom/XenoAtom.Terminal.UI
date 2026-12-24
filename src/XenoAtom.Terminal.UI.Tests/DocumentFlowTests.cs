@@ -890,13 +890,13 @@ public sealed class DocumentFlowTests
         var secondParagraph = FindRenderedParagraph(flow, "second paragraph value");
 
         DragSelectToken(driver, firstParagraph, "world");
-        Assert.IsTrue(HasSelection(firstParagraph));
+        Assert.IsTrue(firstParagraph.HasSelection);
 
         DragSelectToken(driver, secondParagraph, "value");
         var firstAfter = FindRenderedParagraph(flow, "first paragraph world");
         var secondAfter = FindRenderedParagraph(flow, "second paragraph value");
-        Assert.IsFalse(HasSelection(firstAfter), "Selecting text in a different document flow paragraph should clear previous selections.");
-        Assert.IsTrue(HasSelection(secondAfter));
+        Assert.IsFalse(firstAfter.HasSelection, "Selecting text in a different document flow paragraph should clear previous selections.");
+        Assert.IsTrue(secondAfter.HasSelection);
     }
 
     private static DocumentFlowItem CreateItem(string text)
@@ -1022,15 +1022,6 @@ public sealed class DocumentFlowTests
             Y = y,
         });
         driver.Tick();
-    }
-
-    private static bool HasSelection(Paragraph paragraph)
-    {
-        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
-        var type = typeof(Paragraph);
-        var anchor = (int)(type.GetField("_selectionAnchor", flags)?.GetValue(paragraph) ?? -1);
-        var active = (int)(type.GetField("_selectionActive", flags)?.GetValue(paragraph) ?? -1);
-        return anchor >= 0 && active >= 0 && anchor != active;
     }
 
     private sealed class ProbeBlock : DocumentFlowBlock

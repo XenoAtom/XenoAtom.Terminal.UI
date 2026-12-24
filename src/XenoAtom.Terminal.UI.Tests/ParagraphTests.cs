@@ -284,11 +284,11 @@ public sealed class ParagraphTests
         driver.Tick();
 
         DragSelectToken(driver, first, "world");
-        Assert.IsTrue(HasSelection(first));
+        Assert.IsTrue(first.HasSelection);
 
         DragSelectToken(driver, second, "value");
-        Assert.IsFalse(HasSelection(first), "Selecting text in a different paragraph should clear previous selections.");
-        Assert.IsTrue(HasSelection(second));
+        Assert.IsFalse(first.HasSelection, "Selecting text in a different paragraph should clear previous selections.");
+        Assert.IsTrue(second.HasSelection);
     }
 
     private static string GetRowText(CellBuffer buffer, int row)
@@ -348,14 +348,5 @@ public sealed class ParagraphTests
             Y = y,
         });
         driver.Tick();
-    }
-
-    private static bool HasSelection(Paragraph paragraph)
-    {
-        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
-        var type = typeof(Paragraph);
-        var anchor = (int)(type.GetField("_selectionAnchor", flags)?.GetValue(paragraph) ?? -1);
-        var active = (int)(type.GetField("_selectionActive", flags)?.GetValue(paragraph) ?? -1);
-        return anchor >= 0 && active >= 0 && anchor != active;
     }
 }

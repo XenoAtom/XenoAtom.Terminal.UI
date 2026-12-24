@@ -322,12 +322,24 @@ public abstract partial class TextEditorBase : Visual, ICursorProvider, IScrolla
     /// </summary>
     public int CaretIndex
     {
-        get => _core.CaretIndex;
+        get => TrackedCore.CaretIndex;
         set
         {
             _requestedCaretIndex = value;
             _core.SetCaretIndex(value, BuildEditorOptions());
             SyncEditorStateFromCore();
+        }
+    }
+
+    /// <summary>
+    /// Gets the editor core, and makes the running phase depend on its state.
+    /// </summary>
+    private TextEditorCore TrackedCore
+    {
+        get
+        {
+            _core.StateChanged.Track();
+            return _core;
         }
     }
 
@@ -342,15 +354,15 @@ public abstract partial class TextEditorBase : Visual, ICursorProvider, IScrolla
     /// <remarks>
     /// When there is no selection, this value is equal to <see cref="CaretIndex"/>.
     /// </remarks>
-    protected int SelectionStart => _core.SelectionStart;
+    protected int SelectionStart => TrackedCore.SelectionStart;
 
     /// <summary>
     /// Gets the selection length in the document.
     /// </summary>
-    protected int SelectionLength => _core.SelectionLength;
+    protected int SelectionLength => TrackedCore.SelectionLength;
 
     /// <inheritdoc />
-    public bool HasSelection => _core.HasSelectionForSelectionOwner;
+    public bool HasSelection => TrackedCore.HasSelectionForSelectionOwner;
 
     void ISelectionOwner.ClearSelection()
     {
@@ -531,10 +543,9 @@ public abstract partial class TextEditorBase : Visual, ICursorProvider, IScrolla
     /// </summary>
     protected void RenderEditor(CellBuffer buffer, Rectangle contentRect, Style textStyle, Style selectionStyle, Style placeholderStyle)
     {
-        _ = _core.Version;
         var options = BuildEditorOptions();
         var context = BuildRenderContext(buffer, contentRect, textStyle, selectionStyle, placeholderStyle);
-        _core.Render(context, options);
+        TrackedCore.Render(context, options);
     }
 
     /// <summary>
@@ -542,8 +553,7 @@ public abstract partial class TextEditorBase : Visual, ICursorProvider, IScrolla
     /// </summary>
     protected void UpdateEditorLayout(Rectangle contentRect)
     {
-        _ = _core.Version;
-        _core.UpdateLayout(contentRect, BuildEditorOptions());
+        TrackedCore.UpdateLayout(contentRect, BuildEditorOptions());
         RefreshVisibleRows();
     }
 

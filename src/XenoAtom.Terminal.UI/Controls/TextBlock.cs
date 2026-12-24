@@ -18,9 +18,6 @@ public sealed partial class TextBlock : Visual, ISelectionOwner
 {
     private static readonly Rune Ellipsis = new(0x2026);
 
-    private int _selectionAnchor = -1;
-    private int _selectionActive = -1;
-    private int _interactionVersionCounter;
     private bool _pendingPointerSelection;
     private bool _dragSelecting;
 
@@ -90,11 +87,12 @@ public sealed partial class TextBlock : Visual, ISelectionOwner
     [Bindable]
     public partial bool IsSelectable { get; set; }
 
-    [Bindable]
-    private partial int InteractionVersion { get; set; }
+    // A run that has read HasSelection may change what is selected.
+    [Bindable(AllowReadThenWrite = true)]
+    private partial (int Anchor, int Active)? Selection { get; set; }
 
     /// <inheritdoc />
-    public bool HasSelection => _selectionAnchor >= 0 && _selectionActive >= 0 && _selectionAnchor != _selectionActive;
+    public bool HasSelection => Selection is var (anchor, active) && anchor != active;
 
     void ISelectionOwner.ClearSelection() => ClearSelection();
 
@@ -102,7 +100,7 @@ public sealed partial class TextBlock : Visual, ISelectionOwner
     public bool TryCopySelection(out string text)
     {
         var value = Text ?? string.Empty;
-        if (!TryGetOrderedSelection(value.Length, out var start, out var end) || end <= start)
+        if (!TextSelectionUtility.TryGetRange(Selection, value.Length, out var start, out var end))
         {
             text = string.Empty;
             return false;
@@ -161,7 +159,6 @@ public sealed partial class TextBlock : Visual, ISelectionOwner
     /// <inheritdoc />
     protected override void RenderOverride(CellBuffer buffer)
     {
-        _ = InteractionVersion;
         var text = Text ?? string.Empty;
         var rect = Bounds;
         if (rect.Width <= 0 || rect.Height <= 0)
@@ -172,7 +169,7 @@ public sealed partial class TextBlock : Visual, ISelectionOwner
         var theme = GetTheme();
         var textBlockStyle = GetStyle<TextBlockStyle>();
         var style = textBlockStyle.ResolveTextStyle(theme);
-        var hasSelection = TryGetOrderedSelection(text.Length, out var selectionStart, out var selectionEnd);
+        var hasSelection = TextSelectionUtility.TryGetRange(Selection, text.Length, out var selectionStart, out var selectionEnd);
         var selectionStyle = hasSelection ? theme.SelectionStyle() : Style.None;
         var foregroundBrush = textBlockStyle.ForegroundBrush;
         var backgroundBrush = textBlockStyle.BackgroundBrush;
@@ -411,9 +408,9 @@ public sealed partial class TextBlock : Visual, ISelectionOwner
             return;
         }
 
-        if ((e.Modifiers & TerminalModifiers.Shift) != 0 && _selectionAnchor >= 0)
+        if ((e.Modifiers & TerminalModifiers.Shift) != 0 && Selection is { Anchor: var anchor })
         {
-            SetSelection(_selectionAnchor, index);
+            SetSelection(anchor, index);
             _pendingPointerSelection = true;
             _dragSelecting = false;
             e.Handled = true;
@@ -436,7 +433,7 @@ public sealed partial class TextBlock : Visual, ISelectionOwner
         _dragSelecting = true;
         var text = Text ?? string.Empty;
         var index = GetTextIndexFromPosition(text, e.LocalX, e.LocalY);
-        SetSelection(_selectionAnchor >= 0 ? _selectionAnchor : index, index);
+        SetSelection(Selection?.Anchor ?? index, index);
         e.Handled = true;
     }
 
@@ -452,7 +449,7 @@ public sealed partial class TextBlock : Visual, ISelectionOwner
         {
             var text = Text ?? string.Empty;
             var index = GetTextIndexFromPosition(text, e.LocalX, e.LocalY);
-            SetSelection(_selectionAnchor >= 0 ? _selectionAnchor : index, index);
+            SetSelection(Selection?.Anchor ?? index, index);
             e.Handled = true;
         }
 
@@ -469,53 +466,14 @@ public sealed partial class TextBlock : Visual, ISelectionOwner
         var normalizedAnchor = NormalizeIndexToTextElementBoundary(span, Math.Clamp(anchor, 0, length));
         var normalizedActive = NormalizeIndexToTextElementBoundary(span, Math.Clamp(active, 0, length));
 
-        if (_selectionAnchor == normalizedAnchor && _selectionActive == normalizedActive)
-        {
-            return;
-        }
-
-        _selectionAnchor = normalizedAnchor;
-        _selectionActive = normalizedActive;
-        IncrementInteractionVersion();
+        Selection = (normalizedAnchor, normalizedActive);
     }
 
     private void ClearSelection()
     {
-        if (_selectionAnchor < 0 && _selectionActive < 0)
-        {
-            _pendingPointerSelection = false;
-            _dragSelecting = false;
-            return;
-        }
-
-        _selectionAnchor = -1;
-        _selectionActive = -1;
+        Selection = null;
         _pendingPointerSelection = false;
         _dragSelecting = false;
-        IncrementInteractionVersion();
-    }
-
-    private void IncrementInteractionVersion()
-    {
-        _interactionVersionCounter++;
-        InteractionVersion = _interactionVersionCounter;
-    }
-
-    private bool TryGetOrderedSelection(int textLength, out int start, out int end)
-    {
-        start = 0;
-        end = 0;
-
-        if (_selectionAnchor < 0 || _selectionActive < 0)
-        {
-            return false;
-        }
-
-        var anchor = Math.Clamp(_selectionAnchor, 0, textLength);
-        var active = Math.Clamp(_selectionActive, 0, textLength);
-        start = Math.Min(anchor, active);
-        end = Math.Max(anchor, active);
-        return end > start;
     }
 
     private static (int Start, int End) GetWordSelection(ReadOnlySpan<char> text, int index)

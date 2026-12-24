@@ -74,7 +74,6 @@ internal sealed partial class TextEditorCore
 
     private string _cachedText = string.Empty;
     private int _cachedVersion = -1;
-    private int _versionCounter;
 
     private int _caretIndex;
     private int _selectionAnchor = -1;
@@ -121,14 +120,10 @@ internal sealed partial class TextEditorCore
         _undoRedo = undoRedo;
     }
 
-    [Bindable]
-    public partial int Version { get; private set; }
-
-    private void IncrementVersion()
-    {
-        _versionCounter = unchecked(_versionCounter + 1);
-        Version = _versionCounter;
-    }
+    /// <summary>
+    /// Gets the trigger that is raised when the text, the caret, the selection or the search changes.
+    /// </summary>
+    public LayoutTrigger StateChanged { get; } = new();
 
     private static int NormalizeIndexToTextElementBoundary(ReadOnlySpan<char> text, int index)
     {
@@ -174,7 +169,7 @@ internal sealed partial class TextEditorCore
         _preferredColumn = -1;
         ResetWrappedLineBoundaryMove();
         EnsureCaretVisible(options);
-        IncrementVersion();
+        StateChanged.Raise();
     }
 
     private string GetText()
@@ -242,7 +237,7 @@ internal sealed partial class TextEditorCore
         }
 
         ClearSelection();
-        IncrementVersion();
+        StateChanged.Raise();
     }
 
     internal bool TryGetSelectionText(out string text)
@@ -354,7 +349,7 @@ internal sealed partial class TextEditorCore
     {
         UpdateExtent(options);
         EnsureCaretVisible(options);
-        IncrementVersion();
+        StateChanged.Raise();
     }
 
     public int SelectionStart
@@ -506,7 +501,7 @@ internal sealed partial class TextEditorCore
 
         InvalidateVisualPositionCache();
         ResetWrappedLineBoundaryMove();
-        IncrementVersion();
+        StateChanged.Raise();
     }
 
     public void OnDocumentChanged(TextDocumentChangedEventArgs e)
@@ -629,7 +624,7 @@ internal sealed partial class TextEditorCore
             _caretIndex = _selectionEnd >= 0 ? _selectionEnd : index;
             _preferredColumn = -1;
             EnsureCaretVisible(options);
-            IncrementVersion();
+            StateChanged.Raise();
             e.Handled = true;
             return;
         }
@@ -648,7 +643,7 @@ internal sealed partial class TextEditorCore
         _preferredColumn = -1;
         ResetWrappedLineBoundaryMove();
         EnsureCaretVisible(options);
-        IncrementVersion();
+        StateChanged.Raise();
         e.Handled = true;
     }
 
@@ -665,7 +660,7 @@ internal sealed partial class TextEditorCore
         _preferredColumn = -1;
         ResetWrappedLineBoundaryMove();
         EnsureCaretVisible(options);
-        IncrementVersion();
+        StateChanged.Raise();
         e.Handled = true;
     }
 
@@ -1612,7 +1607,7 @@ internal sealed partial class TextEditorCore
 
         _preferredColumn = -1;
         EnsureCaretVisible(options);
-        IncrementVersion();
+        StateChanged.Raise();
     }
 
     private void MoveCaretHorizontal(int delta, bool extendSelection, in TextEditorOptions options)
@@ -1820,7 +1815,7 @@ internal sealed partial class TextEditorCore
         _selectionEnd = text.Length;
         _caretIndex = text.Length;
         EnsureCaretVisible(options);
-        IncrementVersion();
+        StateChanged.Raise();
     }
 
     internal void CopySelectionToClipboard()
@@ -2038,7 +2033,7 @@ internal sealed partial class TextEditorCore
             RebuildSearchMatches();
         }
 
-        IncrementVersion();
+        StateChanged.Raise();
     }
 
     internal void Redo(in TextEditorOptions options)
@@ -2067,7 +2062,7 @@ internal sealed partial class TextEditorCore
             RebuildSearchMatches();
         }
 
-        IncrementVersion();
+        StateChanged.Raise();
     }
 
     private void UpdateSelectionAfterCaretMove(bool shift, int oldCaretIndex)
@@ -2075,7 +2070,7 @@ internal sealed partial class TextEditorCore
         if (!shift)
         {
             ClearSelection();
-            IncrementVersion();
+            StateChanged.Raise();
             return;
         }
 
@@ -2085,7 +2080,7 @@ internal sealed partial class TextEditorCore
         }
 
         _selectionEnd = _caretIndex;
-        IncrementVersion();
+        StateChanged.Raise();
     }
 
     private (int Start, int End) GetOrderedSelection()
@@ -2618,7 +2613,7 @@ internal sealed partial class TextEditorCore
         if (_searchMatches.Count == 0)
         {
             _activeSearchMatchIndex = -1;
-            IncrementVersion();
+            StateChanged.Raise();
             return;
         }
 
@@ -2636,7 +2631,7 @@ internal sealed partial class TextEditorCore
 
         _activeSearchMatchIndex = active;
         SelectActiveSearchMatch(options);
-        IncrementVersion();
+        StateChanged.Raise();
     }
 
     internal void GoToNextSearchMatch(in TextEditorOptions options)
@@ -2653,7 +2648,7 @@ internal sealed partial class TextEditorCore
         }
 
         SelectActiveSearchMatch(options);
-        IncrementVersion();
+        StateChanged.Raise();
     }
 
     internal void GoToPreviousSearchMatch(in TextEditorOptions options)
@@ -2670,7 +2665,7 @@ internal sealed partial class TextEditorCore
         }
 
         SelectActiveSearchMatch(options);
-        IncrementVersion();
+        StateChanged.Raise();
     }
 
     internal int ReplaceCurrentSearchMatch(string replacement, in TextEditorOptions options)
@@ -2688,7 +2683,7 @@ internal sealed partial class TextEditorCore
             ClearSelection();
         });
         RebuildSearchMatches();
-        IncrementVersion();
+        StateChanged.Raise();
         return 1;
     }
 
@@ -2724,7 +2719,7 @@ internal sealed partial class TextEditorCore
             _preferredColumn = -1;
             UpdateAfterDocumentChange(options);
             RebuildSearchMatches();
-            IncrementVersion();
+            StateChanged.Raise();
 
             var after = CaptureStateSnapshot();
             _undoRedo.CommitGroup(after);
@@ -2743,7 +2738,7 @@ internal sealed partial class TextEditorCore
 
     internal string GetSearchStatusText()
     {
-        _ = Version;
+        StateChanged.Track();
         if (string.IsNullOrEmpty(_searchQuery.Text))
         {
             return "No search";
@@ -2760,7 +2755,7 @@ internal sealed partial class TextEditorCore
 
     internal string? GetSearchErrorText()
     {
-        _ = Version;
+        StateChanged.Track();
         return _searchError;
     }
 

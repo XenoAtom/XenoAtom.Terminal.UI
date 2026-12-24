@@ -1,0 +1,190 @@
+// Copyright (c) Alexandre Mutel. All rights reserved.
+// Licensed under the BSD-Clause 2 license.
+// See license.txt file in the project root for full license information.
+
+using XenoAtom.Terminal.UI.Commands;
+using XenoAtom.Terminal.UI.Controls;
+using XenoAtom.Terminal.UI.Geometry;
+using XenoAtom.Terminal.UI.Input;
+using XenoAtom.Terminal.UI.Rendering;
+using XenoAtom.Terminal.UI.Styling;
+
+namespace XenoAtom.Terminal.UI.Tests;
+
+/// <summary>
+/// What a control tells about its state, such as whether it has a selection, can be shown by another visual.
+/// </summary>
+[TestClass]
+public sealed class ControlStateTrackingTests
+{
+    public static IEnumerable<object[]> SelectionOwners()
+    {
+        yield return Owner("TextBlock", static () => new TextBlock("Hello world"));
+        yield return Owner("Markup", static () => new Markup("Hello [bold]world[/]"));
+        yield return Owner("Paragraph", static () => new Paragraph("Hello world"));
+        yield return Owner("TextBox", static () => new TextBox("Hello world"));
+        yield return Owner("TextArea", static () => new TextArea("Hello world"));
+        yield return Owner("LogControl", static () => CreateLog("Hello world"));
+
+        static object[] Owner(string name, Func<Visual> create) => [name, create];
+    }
+
+    [TestMethod]
+    [DynamicData(nameof(SelectionOwners))]
+    public void HasSelection_IsFollowed(string name, Func<Visual> create)
+    {
+        var control = create();
+        var owner = (ISelectionOwner)control;
+        using var app = new LayoutTestApp(new VStack(new TextBlock(() => $"selection={owner.HasSelection}"), control));
+        Assert.AreEqual("selection=False", app.Row(0), name);
+
+        app.SendMouse(TerminalMouseKind.Down, control.Bounds.X + 2, 1);
+        app.SendMouse(TerminalMouseKind.Drag, control.Bounds.X + 6, 1);
+        app.SendMouse(TerminalMouseKind.Up, control.Bounds.X + 6, 1);
+        Assert.AreEqual("selection=True", app.Row(0), name);
+
+        owner.ClearSelection();
+        app.Settle();
+        Assert.AreEqual("selection=False", app.Row(0), name);
+    }
+
+    [TestMethod]
+    [DynamicData(nameof(SelectionOwners))]
+    public void Selection_IsDrawnWithoutALayout(string name, Func<Visual> create)
+    {
+        var control = create();
+        using var app = new LayoutTestApp(new VStack("header", control));
+        app.SendMouse(TerminalMouseKind.Down, control.Bounds.X + 2, 1);
+        var before = SelectedStyle();
+
+        app.App.IsFrameDiagnosticsEnabled = true;
+        app.SendMouse(TerminalMouseKind.Drag, control.Bounds.X + 6, 1);
+        Assert.AreNotEqual(before, SelectedStyle(), $"{name}: the selection is drawn.");
+        Assert.AreEqual(0, app.App.DebugOverlayMetrics!.Measure.Calls, $"{name}: calls of Measure.");
+
+        Style SelectedStyle() => app.App.LastRenderBuffer!.GetCell(control.Bounds.X + 4, 1).Style;
+    }
+
+    [TestMethod]
+    public void CaretOfAnEditor_IsFollowed()
+    {
+        var editor = new TextArea("Hello world");
+        using var app = new LayoutTestApp(new VStack(new TextBlock(() => $"caret={editor.CaretIndex}"), editor));
+        app.App.Focus(editor);
+        editor.CaretIndex = 3;
+        app.Settle();
+        Assert.AreEqual("caret=3", app.Row(0));
+
+        app.SendKey(TerminalKey.Right);
+        Assert.AreEqual("caret=4", app.Row(0));
+    }
+
+    [TestMethod]
+    public void MatchesOfALog_AreFollowed()
+    {
+        var log = CreateLog("one", "two", "one");
+        using var app = new LayoutTestApp(new VStack(new TextBlock(() => $"match {log.ActiveMatchIndex + 1} of {log.MatchCount}"), log));
+        Assert.AreEqual("match 0 of 0", app.Row(0));
+
+        log.Search("one");
+        app.Settle();
+        Assert.AreEqual("match 1 of 2", app.Row(0));
+
+        log.GoToNextMatch();
+        app.Settle();
+        Assert.AreEqual("match 2 of 2", app.Row(0));
+
+        log.AppendLine("one more");
+        app.Settle();
+        Assert.AreEqual("match 1 of 3", app.Row(0));
+    }
+
+    [TestMethod]
+    [DataRow("plain")]
+    [DataRow("empty")]
+    [DataRow("runs")]
+    [DataRow("markup")]
+    public void LineAppendedByAnUpdate_IsAppendedOnce(string kind)
+    {
+        var trigger = new State<int>(0);
+        var log = CreateLog(Enumerable.Range(0, 20).Select(static i => $"line {i}").ToArray());
+        log.Search("line");
+        var runs = 0;
+        var updater = new TextBlock("updater").Update(_ =>
+        {
+            if (trigger.Value == 0)
+            {
+                return;
+            }
+
+            runs++;
+            switch (kind)
+            {
+                case "plain": log.AppendLine("appended line"); break;
+                case "empty": log.AppendLine(string.Empty); break;
+                case "runs": log.AppendLine("appended line", [new StyledRun(0, 8, Style.None | TextStyle.Bold)]); break;
+                case "markup": log.AppendMarkupLine("[bold]appended[/] line"); break;
+            }
+        });
+        using var app = new LayoutTestApp(new DockLayout().Top(updater).Content(log), height: 6);
+
+        trigger.Value = 1;
+        app.Settle();
+        Assert.AreEqual(1, runs, "Runs of the update.");
+        Assert.AreEqual(kind == "empty" ? string.Empty : "appended line", GetText(app.Row(5)), "The log follows its tail.");
+
+        log.Clear();
+        app.Settle();
+        Assert.AreEqual(1, runs, "Runs of the update after another change of the log.");
+
+        log.Style(Theme.DefaultLight);
+        app.Settle();
+        Assert.AreEqual(1, runs, "Runs of the update after a change of the theme.");
+    }
+
+    [TestMethod]
+    public void LogClearedByAnUpdate_KeepsLaterLines()
+    {
+        var trigger = new State<int>(0);
+        var log = CreateLog("before");
+        var updater = new TextBlock("updater").Update(_ =>
+        {
+            if (trigger.Value > 0)
+            {
+                log.Clear();
+            }
+        });
+        using var app = new LayoutTestApp(new DockLayout().Top(updater).Content(log));
+
+        trigger.Value = 1;
+        app.Settle();
+        Assert.AreEqual(0, log.Count);
+
+        log.AppendLine("after");
+        app.Settle();
+        Assert.AreEqual(1, log.Count);
+    }
+
+    [TestMethod]
+    public void EmptyLines_CountForTheCapacityOfALog()
+    {
+        var log = new LogControl { MaxCapacity = 2 };
+        log.AppendLine("first");
+        log.AppendLine(string.Empty);
+        log.AppendLine(string.Empty);
+        Assert.AreEqual(2, log.Count);
+    }
+
+    private static string GetText(string row) => string.Concat(row.Where(static c => c == ' ' || char.IsAsciiLetterOrDigit(c))).Trim();
+
+    private static LogControl CreateLog(params string[] lines)
+    {
+        var log = new LogControl();
+        foreach (var line in lines)
+        {
+            log.AppendLine(line);
+        }
+
+        return log;
+    }
+}
