@@ -196,12 +196,13 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
     private readonly BindingDependencyIndex _renderIndex = new();
     private readonly BindingDependencyIndex _graphicsRenderIndex = new();
 
-    private readonly OutsideDependencies _outsideDependencies = new();
-
-    // The binding manager of the thread this app runs on.
-    private BindingManager? _bindingManager;
-
     TerminalApp? IVisualElement.App => this;
+
+    /// <summary>
+    /// Gets what decides which visuals belong to this app.
+    /// </summary>
+    internal AppOwnership Ownership { get; }
+
     internal DebugOverlayMetrics? DebugOverlayMetrics => _debugOverlayMetrics;
 
     /// <summary>
@@ -516,6 +517,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
     internal TerminalApp(Visual root, TerminalInstance? terminal, TerminalAppOptions? options, ITerminalLoopClock? loopClock, ITerminalLoopWaitBackend? loopWaitBackend)
     {
         ArgumentNullException.ThrowIfNull(root);
+        Ownership = new AppOwnership(this);
         _terminal = terminal ?? global::XenoAtom.Terminal.Terminal.Instance;
         _options = options ?? new TerminalAppOptions();
         _wideRuneResolver = _options.WideRuneResolver ?? TerminalWideRuneResolvers.Default;
@@ -1250,9 +1252,9 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
 
         // The app runs on the calling thread: attach this thread's dispatcher and take ownership of it until EndRunCore.
         var dispatcher = Dispatcher.Current;
-        _bindingManager = BindingManager.Current;
         dispatcher.BindToCurrentThread(this);
         SetDispatcher(dispatcher);
+        Ownership.Start();
 
         // Make the static Terminal facade (Terminal.WriteLine, prompts, ...) target this app's terminal on its thread for the run.
         _ambientTerminalScope = global::XenoAtom.Terminal.Terminal.UseInstance(_terminal, allowOutOfOrderDisposal: true);
@@ -2159,28 +2161,15 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
                 continue;
             }
 
-            var owner = element.FindNearest<DispatcherObject>();
-            if (!ReferenceEquals(owner, visual) && IsReadFromOutside(element, visual, kind))
+            if (!ReferenceEquals(element.FindNearest<DispatcherObject>(), visual) && IsReadFromOutside(element, visual, kind))
             {
-                if (OwnerDispatcher is { } dispatcher)
-                {
-                    owner?.AcquireDispatcher(dispatcher);
-                }
-
                 (outsideElements ??= []).Add(element);
             }
         }
 
-        _outsideDependencies.Set(visual, kind, outsideElements);
+        Ownership.SetDependencies(visual, kind, outsideElements);
         index.UpdateBindingReadsForVisual(visual, reads);
     }
-
-    /// <summary>
-    /// Gets a value indicating whether this app still needs an object that is not in its tree: a visual depends on the object, or the
-    /// run in progress has read or removed it, and its reads are only known when it ends. Any thread can call this method.
-    /// </summary>
-    internal bool DependsOn(DispatcherObject element)
-        => (element.LastRun != 0 && element.LastRun == _bindingManager?.CurrentRun) || _outsideDependencies.Contains(element);
 
     /// <summary>
     /// Gets a value indicating whether a visual still depends on an element after the element has left the tree.
@@ -2206,7 +2195,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
         _arrangeIndex.Remove(visual);
         _renderIndex.Remove(visual);
         _graphicsRenderIndex.Remove(visual);
-        _outsideDependencies.Remove(visual);
+        Ownership.RemoveDependencies(visual);
     }
 
     private void ProcessBindingWrites()
@@ -2216,6 +2205,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
             return;
         }
 
+        Ownership.ForgetPartOwners();
         _pendingRenderHasLayoutImpact |= ApplyBindingWrites() != LayoutImpact.None;
         _renderRequested = true;
     }

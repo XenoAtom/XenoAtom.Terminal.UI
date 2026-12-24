@@ -64,8 +64,10 @@ public sealed class BindingManager
 
     private long _clock;
 
-    private int _lastRun;
+    private static int _lastRun;
+
     private int _currentRun;
+    private int _listVersion;
 
     private int _suppressWriteTrackingCount;
 
@@ -105,9 +107,16 @@ public sealed class BindingManager
     }
 
     /// <summary>
-    /// Gets the number of the outermost tracking scope that is active, or 0 when there is none. Any thread can read it.
+    /// Gets the number of the outermost tracking scope that is active, or 0 when there is none. No scope of another thread has the same.
+    /// Any thread can read it.
     /// </summary>
     internal int CurrentRun => Volatile.Read(ref _currentRun);
+
+    /// <summary>
+    /// Gets a number that differs once a list has changed on this thread. A part of a control only moves to another one through a list.
+    /// Any thread can read it.
+    /// </summary>
+    internal int ListVersion => Volatile.Read(ref _listVersion);
 
     /// <summary>
     /// Gets a value indicating whether a dependency-tracking scope is currently active.
@@ -289,7 +298,7 @@ public sealed class BindingManager
         _tracking = current;
         if (previous is null)
         {
-            Volatile.Write(ref _currentRun, ++_lastRun);
+            Volatile.Write(ref _currentRun, Interlocked.Increment(ref _lastRun));
         }
 
         return new TrackingSession(current);
@@ -526,10 +535,14 @@ public sealed class BindingManager
             return;
         }
 
-        element.LastRun = CurrentRun;
-        if (tracking.Visual is not { App: null } && Threading.Dispatcher.Current is { IsRunning: true } dispatcher)
+        if (tracking.Visual is not { App: null } && Threading.Dispatcher.Current.AttachedApp is { } app)
         {
-            element.AcquireDispatcher(dispatcher);
+            app.Ownership.KeepForCurrentRun(element);
+        }
+        else
+        {
+            element.VerifyAccess();
+            element.LastRun = CurrentRun;
         }
     }
 
@@ -563,7 +576,11 @@ public sealed class BindingManager
     /// <summary>
     /// Notifies the UI that the items of a list have changed.
     /// </summary>
-    internal void NotifyListChanged(object owner, BindingAccessor accessor) => NotifyValueChanged(owner, accessor, isList: true);
+    internal void NotifyListChanged(object owner, BindingAccessor accessor)
+    {
+        Volatile.Write(ref _listVersion, _listVersion + 1);
+        NotifyValueChanged(owner, accessor, isList: true);
+    }
 
     private void NotifyValueChanged(object owner, BindingAccessor accessor, bool isList)
     {

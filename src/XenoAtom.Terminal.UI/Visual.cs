@@ -104,7 +104,7 @@ public abstract partial class Visual : DispatcherObject, IVisualElement, ITracke
     /// <summary>
     /// Gets the owning <see cref="TerminalApp"/> when this visual is attached to an application.
     /// </summary>
-    public TerminalApp? App { get; private set; }
+    public TerminalApp? App { get; internal set; }
 
     internal ulong GraphicsRenderId => _graphicsRenderId;
 
@@ -907,12 +907,8 @@ public abstract partial class Visual : DispatcherObject, IVisualElement, ITracke
     {
         using (BindingManager.Current.SuppressReadTracking())
         {
-            App = app;
+            app.Ownership.Attach(this);
             HasBeenAttached = true;
-            if (OwnerDispatcher is null)
-            {
-                SetDispatcher(app.OwnerDispatcher);
-            }
 
             // A visual may be detached and later re-attached (e.g. popups, dialogs, or moved subtrees).
             // Cached layout/render state must not survive across attachments, otherwise we can skip Arrange/Measure
@@ -1012,9 +1008,7 @@ public abstract partial class Visual : DispatcherObject, IVisualElement, ITracke
 
             app.UnregisterDependencies(this);
 
-            // The visual still belongs to the app. Another thread that uses it frees it, unless something in the app depends on it.
-            LastRun = BindingManager.Current.CurrentRun;
-            App = null;
+            app.Ownership.Detach(this);
 
             OnDetachedFromApp(app);
         }

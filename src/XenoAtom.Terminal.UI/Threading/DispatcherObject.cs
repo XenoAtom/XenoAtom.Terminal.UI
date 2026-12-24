@@ -87,7 +87,7 @@ public abstract class DispatcherObject : ITrackedElement
 
             if (!ReferenceEquals(ownership, VisualElementOwner) && !ownership.IsRunning)
             {
-                Interlocked.CompareExchange(ref _dispatcher, Unowned, ownership);
+                Release(ownership);
                 return Unowned?.Dispatcher;
             }
 
@@ -132,31 +132,47 @@ public abstract class DispatcherObject : ITrackedElement
 
     CreationScope ITrackedElement.CreatedIn => _createdIn;
 
-    internal void SetDispatcher(Dispatcher? dispatcher) => _dispatcher = dispatcher?.CurrentOwnership;
+    internal void SetDispatcher(Dispatcher dispatcher) => _dispatcher = dispatcher.CurrentOwnership;
 
     internal void ClearDispatcher() => _dispatcher = null;
 
     internal void TryAcquireDispatcher(Dispatcher dispatcher)
     {
         var ownership = dispatcher.CurrentOwnership ?? throw new InvalidOperationException(Dispatcher.NotRunningMessage);
-        Interlocked.CompareExchange(ref _dispatcher, ownership, Unowned);
-        // Another running app may have won the first-read race after RegisterRead checked access.
-        VerifyAccess();
+        if (!TryAcquire(ownership))
+        {
+            // Another running app may have won the first-read race after RegisterRead checked access.
+            VerifyAccess();
+        }
     }
 
     /// <summary>
-    /// Makes this object belong to an app that depends on it without having it in its tree.
+    /// Makes this object belong to an app, unless it belongs to another one.
+    /// </summary>
+    internal bool TryAcquire(Dispatcher.Ownership ownership)
+    {
+        if (ReferenceEquals(_dispatcher, ownership))
+        {
+            return true;
+        }
+
+        var previous = Interlocked.CompareExchange(ref _dispatcher, ownership, Unowned);
+        return ReferenceEquals(previous, Unowned) || ReferenceEquals(previous, ownership);
+    }
+
+    /// <summary>
+    /// Frees this object from the app that it belongs to. An item of a control follows the control again.
+    /// </summary>
+    internal void Release(Dispatcher.Ownership ownership) => Interlocked.CompareExchange(ref _dispatcher, Unowned, ownership);
+
+    /// <summary>
+    /// Frees this object from an app that does not need it any more, or that has stopped, so that another one can acquire it.
     /// </summary>
     /// <exception cref="InvalidOperationException">The object belongs to a running app on another thread.</exception>
-    internal void AcquireDispatcher(Dispatcher dispatcher)
+    internal void ReleaseFromPreviousApp()
     {
-        if (!ReferenceEquals(_dispatcher, dispatcher.CurrentOwnership))
-        {
-            // Forgets an app that does not need this object any more, or that has stopped, so that the new one can take its place.
-            VerifyAccess();
-            _ = OwnerDispatcher;
-            TryAcquireDispatcher(dispatcher);
-        }
+        VerifyAccess();
+        _ = OwnerDispatcher;
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -168,23 +184,21 @@ public abstract class DispatcherObject : ITrackedElement
             return owner is null || owner.ThreadId == Environment.CurrentManagedThreadId || !owner.IsRunning;
         }
 
-        if (IsNeededBy(ownership))
+        if (ownership.IsRunning)
         {
-            return false;
+            // Any other object, such as a State<T>, belongs to the app until it stops.
+            if ((this is not Visual && !_followsOwnerVisual) || ownership.Dispatcher.AttachedApp?.Ownership.TryRelease(this, ownership) == false)
+            {
+                return false;
+            }
+        }
+        else
+        {
+            Release(ownership);
         }
 
-        // Drops the owner, so that the next app using this object can acquire it. An item of a control follows the control again.
-        Interlocked.CompareExchange(ref _dispatcher, Unowned, ownership);
         return CheckAccess();
     }
-
-    /// <summary>
-    /// Gets a value indicating whether the app that owns this object still runs, and has a visual element in its tree or depends on it.
-    /// </summary>
-    private bool IsNeededBy(Dispatcher.Ownership ownership)
-        => ownership.Dispatcher.AttachedApp is { } app
-           && ownership.IsRunning
-           && (this is not IVisualElement element || ReferenceEquals(element.App, app) || app.DependsOn(this));
 
     private Dispatcher? GetVisualElementDispatcher() => (this as IVisualElement)?.App?.OwnerDispatcher;
 }

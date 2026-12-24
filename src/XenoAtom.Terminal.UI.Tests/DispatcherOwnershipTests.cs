@@ -372,6 +372,159 @@ public sealed class DispatcherOwnershipTests
     }
 
     [TestMethod]
+    public void RemovedElement_WhosePartIsReadOnAnotherThread_StaysWithTheRunThatReadsIt()
+    {
+        var source = new TextBlock("before");
+        var scroll = new ScrollModel(source);
+        var isChecked = false;
+        using var app = new LayoutTestApp(new TextBlock("none").Update(visual =>
+        {
+            visual.Text = source.Text;
+            if (!isChecked)
+            {
+                isChecked = true;
+                TestThreads.Run(() =>
+                {
+                    using (BindingManager.Current.StartTracking())
+                    {
+                        Assert.Throws<InvalidOperationException>(() => scroll.OffsetY);
+                    }
+
+                    Assert.Throws<InvalidOperationException>(() => source.Text = "after");
+                });
+            }
+        }));
+
+        Assert.IsTrue(isChecked);
+        Assert.AreEqual("before", app.Row(0));
+    }
+
+    [TestMethod]
+    public void RemovedElement_TakenDuringARunWithTheSameHistory_IsFree()
+    {
+        // Two threads that have tracked the same number of scopes.
+        TestThreads.Run(() =>
+        {
+            var control = new TextBlock("control");
+            var scroll = new ScrollModel(control);
+            var host = new VStack(control);
+            using var app = new LayoutTestApp(host);
+            host.Children.Clear();
+            app.Settle();
+            using var unrelated = BindingManager.Current.StartTracking();
+
+            TestThreads.Run(() =>
+            {
+                var otherHost = new VStack(new TextBlock("control"));
+                using var other = new LayoutTestApp(otherHost);
+                otherHost.Children.Clear();
+                other.Settle();
+                using var run = BindingManager.Current.StartTracking();
+                _ = scroll.OffsetY;
+                control.Text = "changed";
+            });
+        });
+    }
+
+    [TestMethod]
+    public void ElementAttachedAgain_WhileAnotherThreadAsksForIt_BelongsToTheApp()
+    {
+        var control = new TextBlock("control");
+        var host = new VStack(control);
+        using var app = new LayoutTestApp(host);
+        using var isStarted = new ManualResetEventSlim();
+        var isDone = false;
+        var worker = new Thread(() =>
+        {
+            isStarted.Set();
+            while (!Volatile.Read(ref isDone))
+            {
+                control.CheckAccess();
+            }
+        }) { IsBackground = true };
+        worker.Start();
+        isStarted.Wait();
+
+        var lost = 0;
+        try
+        {
+            for (var i = 0; i < 50_000; i++)
+            {
+                host.Children.Clear();
+                host.Children.Add(control);
+                Thread.SpinWait(20);
+                lost += control.OwnerDispatcher is null ? 1 : 0;
+            }
+        }
+        finally
+        {
+            Volatile.Write(ref isDone, true);
+            worker.Join();
+        }
+
+        Assert.AreEqual(0, lost);
+    }
+
+    [TestMethod]
+    public void RemovedElements_TakenByAnotherThread_DoNotEachLookAtAllThatIsRead()
+    {
+        const int count = 200;
+        var control = new TextBlock("control");
+        var parts = Enumerable.Range(0, count).Select(_ => new CountedPart(control)).ToArray();
+        var host = new VStack();
+        using var app = new LayoutTestApp(new VStack(control, host, new TextBlock(() => $"{parts.Sum(part => part.Read())}")));
+        var moved = Enumerable.Range(0, count).Select(i => new TextBlock($"{i}")).ToArray();
+        foreach (var visual in moved)
+        {
+            host.Children.Add(visual);
+        }
+
+        host.Children.Clear();
+        app.Settle();
+        foreach (var part in parts)
+        {
+            part.Lookups = 0;
+        }
+
+        TestThreads.Run(() =>
+        {
+            foreach (var visual in moved)
+            {
+                visual.Text = "moved";
+            }
+        });
+
+        Assert.IsLessThanOrEqualTo(2 * count, parts.Sum(part => part.Lookups));
+    }
+
+    [TestMethod]
+    public void RemovedElement_ThatReceivesAPartAfterAnotherWasTaken_StillBelongsToTheApp()
+    {
+        // What the first check has found out about the nodes must not be used for the second one.
+        var node = new TreeNode("node");
+        var first = new TreeView { Roots = { node } };
+        var second = new TreeView();
+        var free = new TextBlock("free");
+        var host = new VStack(first, second, free);
+        using var app = new LayoutTestApp(new VStack(new TextBlock(() => $"{node.IsExpanded}"), host));
+        host.Children.Clear();
+        app.Settle();
+        TestThreads.Run(() => free.Text = "taken");
+
+        using (BindingManager.Current.SuppressWriteTracking())
+        {
+            first.Roots.Remove(node);
+            second.Roots.Add(node);
+        }
+
+        TestThreads.Run(() =>
+        {
+            Assert.IsFalse(second.CheckAccess());
+            Assert.IsTrue(first.CheckAccess());
+        });
+    }
+
+    [TestMethod]
     public void RemovedElement_ThatIsFree_HasTheDispatcherOfTheCallingThread()
     {
         var control = new TextBlock("control");
@@ -591,6 +744,32 @@ public sealed class DispatcherOwnershipTests
         source.Text = "after";
         app.Settle();
         Assert.AreEqual("after", app.Row(0));
+    }
+
+    private sealed class CountedPart(Visual owner) : IVisualElement, ITrackedElement
+    {
+        private static readonly BindingAccessor<int> ReadAccessor = new(nameof(Read), static _ => 0, setter: null);
+
+        public int Lookups { get; set; }
+
+        public TerminalApp? App => owner.App;
+
+        CreationScope ITrackedElement.CreatedIn => default;
+
+        ITrackedElement? ITrackedElement.Container
+        {
+            get
+            {
+                Lookups++;
+                return owner;
+            }
+        }
+
+        public int Read()
+        {
+            BindingManager.Current.RegisterRead(this, ReadAccessor);
+            return 0;
+        }
     }
 
     private static TerminalApp CreateApp(Visual root, TerminalInstance terminal) => new(root, terminal, new TerminalAppOptions
