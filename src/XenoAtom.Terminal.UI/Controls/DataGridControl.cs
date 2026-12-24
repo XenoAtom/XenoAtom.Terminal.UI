@@ -2415,9 +2415,10 @@ public sealed partial class DataGridControl : Visual, IScrollable, ISelectionOwn
             return;
         }
 
-        // The view raises its change synchronously, which writes SourceVersion.
         _lastFilterHash = next;
-        filterable.SetFilters(filters);
+
+        // Outside of this layout: the view tells its listeners, which may be code of the user. This grid is one of them.
+        BindingManager.Current.RunAfterTracking(() => filterable.SetFilters(filters));
     }
 
     private void EnsureCellVisuals(IDataGridViewSnapshot snapshot, Rectangle rect, int headerHeight, int filterHeight, int frozenRows, int frozenColumns)

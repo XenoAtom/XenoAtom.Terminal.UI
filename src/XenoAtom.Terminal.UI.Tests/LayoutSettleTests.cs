@@ -697,6 +697,24 @@ public sealed class LayoutSettleTests
         Assert.Contains("row 040", app.Row(1));
     }
 
+    [TestMethod]
+    public void HandlerOfAViewFilteredByAGrid_CanChangeAnything()
+    {
+        using var view = new DataGridDocumentView(CreateDocument(50));
+        var grid = new DataGridControl { View = view, FilterRowVisible = true };
+        var changes = new State<int>(0);
+        view.Changed += (_, _) => changes.Value++;
+        using var app = new LayoutTestApp(new DockLayout().Content(grid).Bottom(new TextBlock(() => $"changes={changes.Value}")), 60, 12);
+        var before = changes.Value;
+
+        grid.EnumerateVisualsDepthFirst().OfType<TextBox>().First().Text = "row 04";
+        app.Settle();
+
+        Assert.AreEqual(before + 1, changes.Value);
+        Assert.AreEqual($"changes={before + 1}", app.Row(11));
+        Assert.AreEqual(10, grid.Scroll.ExtentHeight);
+    }
+
     private static DataGridListDocument<State<string>> CreateDocument(int count)
     {
         var document = new DataGridListDocument<State<string>>();

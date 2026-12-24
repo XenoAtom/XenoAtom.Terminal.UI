@@ -731,9 +731,6 @@ public sealed class DataGridRenderingTests
 
         driver.Backend.PushEvent(new TerminalTextEvent { Text = "0123456789" });
         driver.Tick();
-        // One extra frame: DataGridControl mirrors the editor scroll version via PrepareChildren -> bindable property,
-        // which is applied through the binding-write queue.
-        driver.Tick();
 
         var screen = new AnsiTestScreen(6, 2);
         screen.Apply(driver.Backend.GetOutText());
