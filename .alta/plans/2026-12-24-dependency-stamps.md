@@ -106,8 +106,8 @@ Every phase: failing tests first, implementation, docs, Release build and full t
 ### Phase 7: final verification
 
 - [ ] Release build and full tests, `lunet build`
-- [ ] Screenshots exported and inspected (`codeeditor.png` expected to change)
-- [ ] All demo pages arranged twice and laid out from scratch
+- [x] Screenshots exported and inspected: only `codeeditor.png` changes, its status bar now shows the whole column
+- [x] All demo pages arranged twice and laid out from scratch: 231 cases, nothing moves
 - [ ] Timings compared with `97e9499`
 - [ ] Tasks `c32r` and `mswb` completed
 
