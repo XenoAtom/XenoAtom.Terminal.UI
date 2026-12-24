@@ -26,7 +26,7 @@ internal sealed class RunProducts(CreationScope scope, HashSet<Binding> unattach
             return false;
         }
 
-        for (var element = binding.Owner as ITrackedElement; element is not null; element = element.Container)
+        foreach (var element in (binding.Owner as ITrackedElement).WithContainers())
         {
             if (scope.HasCreated(element) || IsPlaced(element))
             {

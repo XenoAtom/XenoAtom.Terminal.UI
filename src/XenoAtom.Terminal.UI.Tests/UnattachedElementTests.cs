@@ -403,6 +403,29 @@ public sealed class UnattachedElementTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void Factory_FollowsAnElementThatContainsItself(bool isMenuItem)
+    {
+        // On a thread of its own, which the test does not wait for when it hangs.
+        TestThreads.Run(() =>
+        {
+            var item = new MenuItem("item");
+            var node = new TreeNode("node");
+            item.Items.Add(item);
+            node.Children.Add(node);
+            using var app = new LayoutTestApp(new ComputedVisual(() => new TextBlock(isMenuItem ? $"{item.IsEnabled}" : $"{!node.IsExpanded}")));
+            Assert.AreEqual("True", app.Row(0));
+
+            item.IsEnabled = false;
+            node.IsExpanded = true;
+            app.Settle();
+
+            Assert.AreEqual("False", app.Row(0));
+        });
+    }
+
+    [TestMethod]
     [DynamicData(nameof(ElementPlacements))]
     public void Factory_DoesNotDependOnAnExistingElementThatItPlacesInWhatItCreates(string name, Func<object?> read, Func<Visual> place, Action change)
     {

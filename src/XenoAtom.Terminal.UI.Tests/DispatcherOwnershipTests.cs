@@ -200,6 +200,115 @@ public sealed class DispatcherOwnershipTests
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
+    public void RemovedElement_CanMoveToAnAppOnAnotherThread_WithWhatDependsOnIt(bool readerFirst)
+    {
+        var control = new TextBlock("moved");
+        var bar = new BarChartItem("bar", 1);
+        var chart = new BarChart { Items = { bar } };
+        var label = new TextBlock(() => $"{control.Text} {bar.Value}");
+        var panel = readerFirst ? new VStack(label, control, chart) : new VStack(control, chart, label);
+        var host = new VStack(panel);
+        using var app = new LayoutTestApp(host);
+
+        host.Children.Remove(panel);
+        app.Settle();
+
+        TestThreads.Run(() =>
+        {
+            using var next = new LayoutTestApp(panel);
+            control.Text = "changed";
+            bar.Value = 2;
+            next.Settle();
+            Assert.Contains("changed 2", next.Screen);
+        });
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void RemovedElement_IsFree_OnceNothingDependsOnIt(bool isReaderRemoved)
+    {
+        var control = new TextBlock("before");
+        var bar = new BarChartItem("bar", 1);
+        var isRead = new State<bool>(true);
+        var label = new TextBlock(() => isRead.Value ? $"{control.Text} {bar.Value}" : "none");
+        var host = new VStack(label, control);
+        using var app = new LayoutTestApp(host);
+        host.Children.Remove(control);
+        app.Settle();
+        TestThreads.Run(() =>
+        {
+            Assert.Throws<InvalidOperationException>(() => control.Text = "after");
+            Assert.Throws<InvalidOperationException>(() => bar.Value = 2);
+        });
+
+        if (isReaderRemoved)
+        {
+            host.Children.Remove(label);
+        }
+        else
+        {
+            isRead.Value = false;
+        }
+
+        app.Settle();
+
+        TestThreads.Run(() =>
+        {
+            control.Text = "after";
+            bar.Value = 2;
+        });
+        Assert.AreEqual("after", control.Text);
+        Assert.AreEqual(2, bar.Value);
+    }
+
+    [TestMethod]
+    [DataRow("node")]
+    [DataRow("menu item")]
+    public void RemovedElement_WithAPartReadByAnotherVisual_StillBelongsToTheApp(string part)
+    {
+        var node = new TreeNode("child");
+        var item = new MenuItem("item");
+        Visual control = part == "node"
+            ? new TreeView { Roots = { new TreeNode("parent") { IsExpanded = true, Children = { node } } } }
+            : new MenuBar { Items = { new MenuItem("menu") { Items = { item } } } };
+        var host = new VStack(control);
+        using var app = new LayoutTestApp(new VStack(new TextBlock(() => $"{node.IsExpanded} {item.IsEnabled}"), host));
+
+        host.Children.Remove(control);
+        app.Settle();
+
+        TestThreads.Run(() => Assert.Throws<InvalidOperationException>(() => new LayoutTestApp(control)));
+    }
+
+    [TestMethod]
+    public void RemovedMenu_ThatWasOpen_CanMoveToAnAppOnAnotherThread()
+    {
+        var bar = new MenuBar { Items = { new MenuItem("menu") { Items = { new MenuItem("sub") { Items = { new MenuItem("item") } } } } } };
+        var host = new VStack(bar);
+        using var app = new LayoutTestApp(host);
+        bar.OpenMenu();
+        app.Settle();
+        Assert.Contains("sub", app.Screen);
+        app.SendKey(TerminalKey.Right);
+        Assert.Contains("item", app.Screen);
+        app.SendKey(TerminalKey.Escape);
+        app.SendKey(TerminalKey.Escape);
+        Assert.DoesNotContain("sub", app.Screen);
+
+        host.Children.Remove(bar);
+        app.Settle();
+
+        TestThreads.Run(() =>
+        {
+            using var next = new LayoutTestApp(bar);
+            Assert.Contains("menu", next.Row(0));
+        });
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
     public void ElementReadByAnApp_CannotBeAttachedToAnother(bool insideAPanel)
     {
         var control = new TextBlock("before");

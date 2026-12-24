@@ -872,7 +872,6 @@ public abstract partial class Visual : DispatcherObject, IVisualElement, ITracke
             HasBeenAttached = true;
             if (OwnerDispatcher is null)
             {
-                HasOutsideReaders = false;
                 SetDispatcher(app.OwnerDispatcher);
             }
 

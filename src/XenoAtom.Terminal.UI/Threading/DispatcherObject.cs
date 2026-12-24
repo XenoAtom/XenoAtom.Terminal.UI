@@ -14,7 +14,7 @@ namespace XenoAtom.Terminal.UI.Threading;
 /// that uses it. A <see cref="Visual"/> is owned by the app it is attached to, a <see cref="TerminalApp"/> by the thread it runs on,
 /// and other objects (for example <see cref="State{T}"/>, or a <see cref="Visual"/> that is not attached) by the running app that
 /// first reads them while tracking dependencies.
-/// A visual that leaves an app is free again, unless something else in the app has read it: it then belongs to that app until the app stops.
+/// A visual that is not attached, or no longer, belongs to an app only as long as something in the app depends on it.
 /// An object without a running owner can be accessed from any thread, so a tree can be built on one thread and run on another.
 /// </remarks>
 public abstract class DispatcherObject : ITrackedElement
@@ -28,6 +28,7 @@ public abstract class DispatcherObject : ITrackedElement
 
     private readonly bool _followsOwnerVisual;
     private Dispatcher.Ownership? _dispatcher;
+    private int _outsideReaders;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="DispatcherObject"/> class.
@@ -100,7 +101,7 @@ public abstract class DispatcherObject : ITrackedElement
     /// <summary>
     /// Gets a value indicating whether a visual that is not part of the same tree depends on this object.
     /// </summary>
-    internal bool HasOutsideReaders { get; private protected set; }
+    internal bool HasOutsideReaders => _outsideReaders != 0;
 
     /// <summary>
     /// Gets or sets a value indicating whether another value has been bound to one of this object.
@@ -160,12 +161,25 @@ public abstract class DispatcherObject : ITrackedElement
 
     /// <summary>
     /// Records that a visual of the calling thread that is not part of the same tree depends on this object. The object belongs to
-    /// the app of that visual from then on, attached or not, so that no other thread changes it unnoticed.
+    /// the app of that visual until <see cref="RemoveOutsideReader"/>, attached or not, so that no other thread changes it unnoticed.
     /// </summary>
     internal void AddOutsideReader()
     {
-        HasOutsideReaders = true;
+        _outsideReaders++;
         AcquireCurrentDispatcher();
+    }
+
+    /// <summary>
+    /// Records that such a visual no longer depends on this object. After the last one, the object is free again when it is not attached.
+    /// </summary>
+    internal void RemoveOutsideReader()
+    {
+        // An item of a control always follows the control again.
+        var isFree = _followsOwnerVisual || this is not IVisualElement { App: not null };
+        if (--_outsideReaders == 0 && isFree && Dispatcher.Current.CurrentOwnership is { } ownership)
+        {
+            Interlocked.CompareExchange(ref _dispatcher, Unowned, ownership);
+        }
     }
 
     private void AcquireCurrentDispatcher()

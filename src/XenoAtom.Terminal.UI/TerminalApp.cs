@@ -2129,42 +2129,35 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
         ArgumentNullException.ThrowIfNull(visual);
         ArgumentNullException.ThrowIfNull(reads);
 
-        switch (kind)
+        var index = kind switch
         {
-            case DependencyKind.DynamicUpdate:
-                _dynamicUpdateIndex.UpdateBindingReadsForVisual(visual, reads);
-                break;
-            case DependencyKind.PrepareChildren:
-                _prepareChildrenIndex.UpdateBindingReadsForVisual(visual, reads);
-                break;
-            case DependencyKind.Measure:
-                _measureIndex.UpdateBindingReadsForVisual(visual, reads);
-                break;
-            case DependencyKind.Arrange:
-                _arrangeIndex.UpdateBindingReadsForVisual(visual, reads);
-                break;
-            case DependencyKind.Render:
-                _renderIndex.UpdateBindingReadsForVisual(visual, reads);
-                break;
-            case DependencyKind.GraphicsRender:
-                _graphicsRenderIndex.UpdateBindingReadsForVisual(visual, reads);
-                break;
-            default:
-                throw new ArgumentOutOfRangeException(nameof(kind));
-        }
+            DependencyKind.DynamicUpdate => _dynamicUpdateIndex,
+            DependencyKind.PrepareChildren => _prepareChildrenIndex,
+            DependencyKind.Measure => _measureIndex,
+            DependencyKind.Arrange => _arrangeIndex,
+            DependencyKind.Render => _renderIndex,
+            DependencyKind.GraphicsRender => _graphicsRenderIndex,
+            _ => throw new ArgumentOutOfRangeException(nameof(kind)),
+        };
+        index.UpdateBindingReadsForVisual(visual, reads);
 
+        List<DispatcherObject>? outsideOwners = null;
         foreach (var binding in reads)
         {
-            // A part of a visual, such as its scroll model, is no dispatcher object: it belongs to the thread of the visual.
+            // A part of a visual, such as its scroll model or a node of a tree, is no dispatcher object: it belongs to the thread of
+            // the visual.
             if (binding.Owner is IVisualElement and ITrackedElement element
                 && !ReferenceEquals(element, visual)
-                && (element as DispatcherObject ?? element.Container as DispatcherObject) is { } owner
+                && element.FindNearest<DispatcherObject>() is { } owner
                 && !ReferenceEquals(owner, visual)
                 && IsReadFromOutside(element, visual, kind))
             {
                 owner.AddOutsideReader();
+                (outsideOwners ??= []).Add(owner);
             }
         }
+
+        index.SetOutsideOwners(visual, outsideOwners);
     }
 
     /// <summary>
@@ -2173,26 +2166,13 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
     private static bool IsReadFromOutside(ITrackedElement element, ITrackedElement reader, DependencyKind kind)
     {
         // An item, such as the one of a chart, is no visual. The control that holds it draws it.
-        if ((element as Visual ?? element.Container) is not { } visual)
+        if (element.FindNearest<Visual>() is not { } visual)
         {
             return true;
         }
 
         // What is inside the visual leaves with it. The layout of what is around it runs again, but not its updates.
-        return !IsInside(reader, visual) && (kind is DependencyKind.DynamicUpdate or DependencyKind.PrepareChildren || !IsInside(visual, reader));
-
-        static bool IsInside(ITrackedElement element, ITrackedElement container)
-        {
-            for (var current = element; current is not null; current = current.Container)
-            {
-                if (ReferenceEquals(current, container))
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
+        return !reader.IsInside(visual) && (kind is DependencyKind.DynamicUpdate or DependencyKind.PrepareChildren || !visual.IsInside(reader));
     }
 
     internal void UnregisterDependencies(Visual visual)
@@ -4442,6 +4422,7 @@ internal sealed class BindingDependencyIndex
 {
     private readonly Dictionary<Binding, HashSet<Visual>> _bindingToVisuals = new(BindingReferenceComparer.Instance);
     private readonly Dictionary<Visual, HashSet<Binding>> _visualToBindings = new();
+    private Dictionary<Visual, List<DispatcherObject>>? _outsideOwners;
 
     public void UpdateBindingReadsForVisual(Visual visual, IReadOnlyCollection<Binding> reads)
     {
@@ -4520,6 +4501,26 @@ internal sealed class BindingDependencyIndex
         }
 
         _visualToBindings.Remove(visual);
+        SetOutsideOwners(visual, null);
+    }
+
+    /// <summary>
+    /// Keeps the objects outside of the tree of a visual that the visual depends on, each counted with
+    /// <see cref="DispatcherObject.AddOutsideReader"/>, in the place of the earlier ones.
+    /// </summary>
+    public void SetOutsideOwners(Visual visual, List<DispatcherObject>? owners)
+    {
+        List<DispatcherObject>? earlier = null;
+        _outsideOwners?.Remove(visual, out earlier);
+        if (owners is not null)
+        {
+            (_outsideOwners ??= []).Add(visual, owners);
+        }
+
+        foreach (var owner in earlier ?? [])
+        {
+            owner.RemoveOutsideReader();
+        }
     }
 
     public bool TryGetVisuals(Binding binding, out HashSet<Visual> visuals)

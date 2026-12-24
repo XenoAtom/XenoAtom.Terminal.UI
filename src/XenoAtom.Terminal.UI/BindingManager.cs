@@ -498,7 +498,7 @@ public sealed class BindingManager
 
         // An element that has no thread of its own, such as a scroll model, belongs to that of its container. No app depends on the
         // run of a visual that is not attached either: the visual can still move to another app.
-        var element = owner as Threading.DispatcherObject ?? (owner as ITrackedElement)?.Container as Threading.DispatcherObject;
+        var element = (owner as ITrackedElement).FindNearest<Threading.DispatcherObject>();
         element?.AddReadUnattached(isReaderAttached: tracking.Visual is not { App: null });
     }
 
