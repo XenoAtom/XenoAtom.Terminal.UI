@@ -125,7 +125,6 @@ internal static class ControlsDemoApp
             var theme = Theme.FromScheme(colorScheme);
 
             using (BindingManager.Current.SuppressReadTracking())
-            using (BindingManager.Current.SuppressWriteTracking())
             {
                 var visual = demo is null
                     ? new Center().Content("No demos found.")
