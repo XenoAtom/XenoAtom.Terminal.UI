@@ -377,7 +377,7 @@ public sealed class LayoutSettleTests
     [TestMethod]
     public void LayoutThatDidNotSettle_LeavesTheNextChangeAllItsPasses()
     {
-        var changed = new LayoutTrigger();
+        var changed = new LayoutTrigger(new State<int>(0), "Changed");
         var width = 1;
         var lastWidth = 100;
         var visual = new Bar(
@@ -406,7 +406,7 @@ public sealed class LayoutSettleTests
     [TestMethod]
     public void TriggerRaisedByThePhaseThatTracksIt_RepeatsThePhaseUntilNothingChanges()
     {
-        var changed = new LayoutTrigger();
+        var changed = new LayoutTrigger(new State<int>(0), "Changed");
         var width = 1;
         var visual = new Bar(() =>
         {

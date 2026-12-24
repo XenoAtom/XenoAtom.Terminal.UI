@@ -321,7 +321,12 @@ A control can keep state that is not a bindable property, such as a cache or a l
 `Track()` where the state is used, and `Raise()` where it changes. Everything that has tracked the trigger runs again.
 
 ```csharp
-private readonly LayoutTrigger _matchesChanged = new();
+private readonly LayoutTrigger _matchesChanged;
+
+public SearchableList()
+{
+    _matchesChanged = new LayoutTrigger(this, "Matches");
+}
 
 public int MatchCount
 {
@@ -338,6 +343,9 @@ public void Search(string text)
     _matchesChanged.Raise();
 }
 ```
+
+The trigger is a part of its owner, as a bindable property is. Raise it only when the state is different: something that reads the
+state and changes it each time it runs would never settle.
 
 There is no need for a bindable version number that is incremented by hand. Incrementing one in a tracked run reads it and then writes
 it, which throws.

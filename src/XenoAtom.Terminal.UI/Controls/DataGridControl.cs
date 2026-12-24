@@ -144,9 +144,9 @@ public sealed partial class DataGridControl : Visual, IScrollable, ISelectionOwn
     private int _rowHeightCacheWidthsKey = int.MinValue;
     private long _rowHeightCacheTotalHeight;
     private int _measuredRowsHeight = -1;
-    private readonly LayoutTrigger _rowHeightsChanged = new("RowHeights");
-    private readonly LayoutTrigger _columnWidthsChanged = new("ColumnWidths");
-    private readonly LayoutTrigger _activeMatchChanged = new("ActiveMatch");
+    private readonly LayoutTrigger _rowHeightsChanged;
+    private readonly LayoutTrigger _columnWidthsChanged;
+    private readonly LayoutTrigger _activeMatchChanged;
     private readonly List<PendingCellLayout> _pendingCellLayouts = new(16);
 
     private bool _ensureCurrentCellVisible;
@@ -201,6 +201,9 @@ public sealed partial class DataGridControl : Visual, IScrollable, ISelectionOwn
         IsSelectable = true;
 
         _scroll = new ScrollModel(this);
+        _rowHeightsChanged = new LayoutTrigger(this, "RowHeights");
+        _columnWidthsChanged = new LayoutTrigger(this, "ColumnWidths");
+        _activeMatchChanged = new LayoutTrigger(this, "ActiveMatch");
         _columns = new BindableList<DataGridColumn>(
             owner: this,
             name: "DataGrid.Columns",

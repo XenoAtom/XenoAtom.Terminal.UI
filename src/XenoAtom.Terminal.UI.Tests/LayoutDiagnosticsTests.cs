@@ -64,7 +64,7 @@ public sealed class LayoutDiagnosticsTests
     public void RaisedTrigger_IsNamed()
     {
         var source = new State<int>(3);
-        var rowsChanged = new LayoutTrigger();
+        var rowsChanged = new LayoutTrigger(source, "Rows");
         var width = 0;
         var reader = new Box(() =>
         {
@@ -85,7 +85,7 @@ public sealed class LayoutDiagnosticsTests
         app.Tick();
 
         Assert.AreEqual(
-            $"LayoutTrigger {nameof(RaisedTrigger_IsNamed)}, read by Measure of Box",
+            "State<Int32>.Rows, read by Measure of Box",
             app.App.GetFrameDiagnostics().LayoutRepeatReason);
     }
 

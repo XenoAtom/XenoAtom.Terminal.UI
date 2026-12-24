@@ -474,7 +474,7 @@ public sealed partial class CodeEditor : TextEditorBase, ITextEditorLineExtraRow
     private int _cachedHighlightVisibleLineCount = -1;
     private int _cachedFirstVisibleLineIndex = -1;
     private int _cachedLastVisibleLineIndex = -1;
-    private readonly LayoutTrigger _syntaxStateChanged = new("SyntaxState");
+    private readonly LayoutTrigger _syntaxStateChanged;
     private SearchQuery _cachedSearchQuery;
     private int _cachedSearchActiveMatchIndex = -1;
     private int _cachedSearchMatchCount = -1;
@@ -532,6 +532,7 @@ public sealed partial class CodeEditor : TextEditorBase, ITextEditorLineExtraRow
     {
         var resolvedConfig = config ?? CodeEditorConfig.Default;
         var goToLineConfig = resolvedConfig.GoToLine;
+        _syntaxStateChanged = new LayoutTrigger(this, "SyntaxState");
 
         this.AcceptTab(true);
         this.WordWrap(true);

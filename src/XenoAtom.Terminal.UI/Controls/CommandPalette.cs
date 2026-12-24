@@ -34,7 +34,7 @@ public sealed partial class CommandPalette : Visual
     private Visual? _focusContext;
     private bool _hostGeometryInitialized;
 
-    private readonly LayoutTrigger _resultsInvalidated = new("Results");
+    private readonly LayoutTrigger _resultsInvalidated;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="CommandPalette"/> class.
@@ -46,6 +46,7 @@ public sealed partial class CommandPalette : Visual
         VerticalAlignment = Align.Stretch;
         _collectedCommands = new List<ResolvedCommand>(64);
         _matches = new List<(int, ResolvedCommand)>(64);
+        _resultsInvalidated = new LayoutTrigger(this, "Results");
 
         _searchBox = new TextBox()
             .Placeholder("Type to search…")

@@ -24,6 +24,7 @@ public sealed class ControlStateTrackingTests
         yield return Owner("Paragraph", static () => new Paragraph("Hello world"));
         yield return Owner("TextBox", static () => new TextBox("Hello world"));
         yield return Owner("TextArea", static () => new TextArea("Hello world"));
+        yield return Owner("CodeEditor", static () => new CodeEditor("Hello world"));
         yield return Owner("LogControl", static () => CreateLog("Hello world"));
 
         static object[] Owner(string name, Func<Visual> create) => [name, create];
@@ -38,14 +39,94 @@ public sealed class ControlStateTrackingTests
         using var app = new LayoutTestApp(new VStack(new TextBlock(() => $"selection={owner.HasSelection}"), control));
         Assert.AreEqual("selection=False", app.Row(0), name);
 
-        app.SendMouse(TerminalMouseKind.Down, control.Bounds.X + 2, 1);
-        app.SendMouse(TerminalMouseKind.Drag, control.Bounds.X + 6, 1);
-        app.SendMouse(TerminalMouseKind.Up, control.Bounds.X + 6, 1);
+        SelectWithTheMouse(app, control, 1);
         Assert.AreEqual("selection=True", app.Row(0), name);
 
         owner.ClearSelection();
         app.Settle();
         Assert.AreEqual("selection=False", app.Row(0), name);
+    }
+
+    [TestMethod]
+    [DynamicData(nameof(SelectionOwners))]
+    public void ControlCreatedByAFactory_KeepsItsSelection(string name, Func<Visual> create)
+    {
+        var builds = 0;
+        Visual? control = null;
+        using var app = new LayoutTestApp(new ComputedVisual(() =>
+        {
+            builds++;
+            control = create();
+            _ = ((ISelectionOwner)control).HasSelection;
+            return control;
+        }));
+
+        SelectWithTheMouse(app, control!, 0);
+
+        Assert.AreEqual(1, builds, name);
+        Assert.IsTrue(((ISelectionOwner)control!).HasSelection, name);
+    }
+
+    [TestMethod]
+    public void EditorCreatedByAFactoryWithACaret_KeepsWhatIsTyped()
+    {
+        var builds = 0;
+        CodeEditor? editor = null;
+        using var app = new LayoutTestApp(new ComputedVisual(() =>
+        {
+            builds++;
+            editor = new CodeEditor("abcdef") { CaretIndex = 3 };
+            return editor;
+        }));
+
+        app.App.Focus(editor!);
+        app.Driver.Backend.PushEvent(new TerminalTextEvent { Text = "X" });
+        app.Settle();
+
+        Assert.AreEqual(1, builds);
+        Assert.Contains("abcXdef", app.Row(0));
+    }
+
+    [TestMethod]
+    public void LogPlacedByAFactoryThatHasReadIt_CanBeSearched()
+    {
+        var log = CreateLog("hello hello");
+        using var app = new LayoutTestApp(new ComputedVisual(() => new VStack($"{log.MatchCount} matches", log)));
+
+        log.Search("hello");
+        app.Settle();
+
+        Assert.AreEqual(2, log.MatchCount);
+        Assert.Contains("hello hello", app.Row(1));
+    }
+
+    [TestMethod]
+    [DynamicData(nameof(ControlsWithState))]
+    public void ControlRemovedFromAnApp_CanBeShownByAnAppOnAnotherThread(string name, Func<Visual> create)
+    {
+        var control = create();
+        var parent = new VStack(control);
+        using var app = new LayoutTestApp(parent);
+        parent.Children.Remove(control);
+        app.Settle();
+
+        TestThreads.Run(() =>
+        {
+            using var other = new LayoutTestApp(control);
+            Assert.AreSame(other.App, control.App, name);
+        });
+    }
+
+    public static IEnumerable<object[]> ControlsWithState()
+    {
+        foreach (var owner in SelectionOwners())
+        {
+            yield return owner;
+        }
+
+        yield return ["DataGridControl", static () => new DataGridControl()];
+        yield return ["CommandPalette", static () => new CommandPalette()];
+        yield return ["DocumentFlow", static () => new DocumentFlow { Items = { new DocumentFlowItem { Content = new FlowDocument().AddParagraph("text") } } }];
     }
 
     [TestMethod]
@@ -208,6 +289,15 @@ public sealed class ControlStateTrackingTests
         app.Driver.Backend.PushEvent(new TerminalTextEvent { Text = "x" });
         app.Settle();
         Assert.AreEqual("Bex", palette.QueryText, "The update does not take back what the user types.");
+    }
+
+    private static void SelectWithTheMouse(LayoutTestApp app, Visual control, int y)
+    {
+        // The margin of a code editor comes before its text.
+        var x = control.Bounds.X + (control is CodeEditor ? 5 : 2);
+        app.SendMouse(TerminalMouseKind.Down, x, y);
+        app.SendMouse(TerminalMouseKind.Drag, x + 5, y);
+        app.SendMouse(TerminalMouseKind.Up, x + 5, y);
     }
 
     private static string GetText(string row) => string.Concat(row.Where(static c => c == ' ' || char.IsAsciiLetterOrDigit(c))).Trim();

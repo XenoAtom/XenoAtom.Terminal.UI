@@ -93,8 +93,12 @@ public abstract class DispatcherObject : ITrackedElement
     }
 
     /// <summary>
-    /// Gets a value indicating whether a run may depend on this object when it is not attached: one of a visual that is not part of
-    /// the same tree.
+    /// Gets a value indicating whether a run has read this object before it was attached.
+    /// </summary>
+    internal bool HasBeenReadUnattached { get; private set; }
+
+    /// <summary>
+    /// Gets a value indicating whether a visual that is not part of the same tree depends on this object.
     /// </summary>
     internal bool HasOutsideReaders { get; private protected set; }
 
@@ -142,12 +146,26 @@ public abstract class DispatcherObject : ITrackedElement
     }
 
     /// <summary>
-    /// Records that a run of the calling thread depends on this object, attached or not. The object belongs to the app of that run
-    /// from then on, so that no other thread changes it unnoticed.
+    /// Records that the run of the calling thread has read this object, which is not attached.
+    /// </summary>
+    internal void AddReadUnattached()
+    {
+        HasBeenReadUnattached = true;
+        AcquireCurrentDispatcher();
+    }
+
+    /// <summary>
+    /// Records that a visual of the calling thread that is not part of the same tree depends on this object. The object belongs to
+    /// the app of that visual from then on, attached or not, so that no other thread changes it unnoticed.
     /// </summary>
     internal void AddOutsideReader()
     {
         HasOutsideReaders = true;
+        AcquireCurrentDispatcher();
+    }
+
+    private void AcquireCurrentDispatcher()
+    {
         var dispatcher = Dispatcher.Current;
         if (dispatcher.IsRunning && !ReferenceEquals(_dispatcher, dispatcher.CurrentOwnership))
         {

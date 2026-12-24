@@ -520,13 +520,14 @@ public sealed partial class DocumentFlow : Visual, IScrollable
         private int _arrangeGeneration;
         private int _extentHeight;
         private readonly Dictionary<int, int> _extentHeightsByWidth = new();
-        private readonly LayoutTrigger _extentHeightChanged = new();
+        private readonly LayoutTrigger _extentHeightChanged;
         private int _recycledVisualCount;
 
         public DocumentFlowContentVisual(DocumentFlow owner)
         {
             ArgumentNullException.ThrowIfNull(owner);
             _owner = owner;
+            _extentHeightChanged = new LayoutTrigger(this, "ExtentHeight");
             _scroll = new ScrollModel(this);
             _activeChildren = new BindableList<Visual>(
                 this,

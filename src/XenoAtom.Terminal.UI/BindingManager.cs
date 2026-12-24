@@ -515,7 +515,7 @@ public sealed class BindingManager
         }
 
         // An element that has no thread of its own, such as a scroll model, belongs to that of its container.
-        (owner as Threading.DispatcherObject ?? (owner as ITrackedElement)?.Container as Threading.DispatcherObject)?.AddOutsideReader();
+        (owner as Threading.DispatcherObject ?? (owner as ITrackedElement)?.Container as Threading.DispatcherObject)?.AddReadUnattached();
     }
 
     /// <summary>
@@ -590,7 +590,7 @@ public sealed class BindingManager
     /// <remarks>
     /// This is a quick filter: almost every write of such an element concerns no run, because the element is being built.
     /// </remarks>
-    internal static bool MayHaveBeenRead(object element) => element is not Visual { HasBeenAttached: false, HasOutsideReaders: false };
+    internal static bool MayHaveBeenRead(object element) => element is not Visual { HasBeenAttached: false, HasBeenReadUnattached: false };
 
     /// <summary>
     /// Gets a value indicating whether an active tracking scope has read a value.

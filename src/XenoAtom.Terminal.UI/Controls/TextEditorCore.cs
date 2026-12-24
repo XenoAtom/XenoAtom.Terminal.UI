@@ -112,9 +112,10 @@ internal sealed partial class TextEditorCore
         End,
     }
 
-    public TextEditorCore(ITextEditorHost host, ITextDocument document, ScrollModel scroll, TextUndoRedoManager undoRedo)
+    public TextEditorCore(TextEditorBase host, ITextDocument document, ScrollModel scroll, TextUndoRedoManager undoRedo)
     {
         _host = host;
+        StateChanged = new LayoutTrigger(host, "EditorState");
         _document = document;
         _scroll = scroll;
         _undoRedo = undoRedo;
@@ -123,7 +124,7 @@ internal sealed partial class TextEditorCore
     /// <summary>
     /// Gets the trigger that is raised when the text, the caret, the selection or the search changes.
     /// </summary>
-    public LayoutTrigger StateChanged { get; } = new();
+    public LayoutTrigger StateChanged { get; }
 
     private static int NormalizeIndexToTextElementBoundary(ReadOnlySpan<char> text, int index)
     {

@@ -35,8 +35,8 @@ public sealed partial class LogControl : Visual, ISelectionOwner
     private readonly SearchReplacePopup _searchPopup;
     private readonly BindableList<LogEntry> _entries;
     private readonly MarkupTextParser _markupParser;
-    private readonly LayoutTrigger _matchesChanged = new("Matches");
-    private readonly LayoutTrigger _selectionChanged = new("Selection");
+    private readonly LayoutTrigger _matchesChanged;
+    private readonly LayoutTrigger _selectionChanged;
 
     private readonly List<LogMatch> _matches;
     private List<LogMatch>?[]? _matchesByEntry;
@@ -64,6 +64,8 @@ public sealed partial class LogControl : Visual, ISelectionOwner
 
         _markupParser = new MarkupTextParser();
         _entries = new BindableList<LogEntry>(this, "LogControl.Entries");
+        _matchesChanged = new LayoutTrigger(this, "Matches");
+        _selectionChanged = new LayoutTrigger(this, "Selection");
         _matches = new List<LogMatch>(16);
         _activeMatchIndex = -1;
 

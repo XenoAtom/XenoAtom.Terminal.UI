@@ -20,6 +20,9 @@ namespace XenoAtom.Terminal.UI.Controls;
 /// </summary>
 public sealed partial class Markup : Visual, ISelectionOwner
 {
+    private static readonly BindingAccessor<(int Anchor, int Active)?> SelectionAccessor =
+        new("Selection", static visual => ((Markup)visual).Selection, setter: null) { AllowReadThenWrite = true };
+
     private static readonly Rune Ellipsis = new(0x2026);
 
     private readonly MarkupTextParser _parser;
@@ -119,9 +122,14 @@ public sealed partial class Markup : Visual, ISelectionOwner
     [Bindable]
     public partial bool IsSelectable { get; set; }
 
-    // A run that has read HasSelection may change what is selected.
-    [Bindable(AllowReadThenWrite = true)]
-    private partial (int Anchor, int Active)? Selection { get; set; }
+    private (int Anchor, int Active)? _selection;
+
+    // Not [Bindable]: the members generated for it would be public. A run that has read HasSelection may change what is selected.
+    private (int Anchor, int Active)? Selection
+    {
+        get => BindingManager.Current.GetValue(this, ref _selection, SelectionAccessor);
+        set => BindingManager.Current.SetValue(this, ref _selection, value, SelectionAccessor);
+    }
 
     /// <inheritdoc />
     public bool HasSelection => Selection is var (anchor, active) && anchor != active;

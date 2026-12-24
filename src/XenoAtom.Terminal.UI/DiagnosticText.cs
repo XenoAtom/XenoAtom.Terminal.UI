@@ -12,10 +12,7 @@ internal static class DiagnosticText
     /// <summary>
     /// Describes a property of an object, such as <c>TextBlock.Text</c>.
     /// </summary>
-    public static string Describe(Binding binding)
-        => binding.Owner is LayoutTrigger trigger
-            ? $"{nameof(LayoutTrigger)} {trigger.Name}"
-            : $"{GetName(binding.Owner)}.{binding.Accessor.Name}";
+    public static string Describe(Binding binding) => $"{GetName(binding.Owner)}.{binding.Accessor.Name}";
 
     /// <summary>
     /// Describes a phase of a visual, such as <c>Measure of TextBlock</c>.
