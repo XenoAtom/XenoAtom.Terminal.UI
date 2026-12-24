@@ -736,20 +736,19 @@ public sealed partial class DocumentFlow : Visual, IScrollable
             var itemSpacing = _owner.ItemSpacing;
             var defaultPadding = _owner.ItemPadding;
 
-            if (_layoutCacheValid &&
-                _layoutWidth == viewportWidth &&
+            var isContentUnchanged =
+                _layoutCacheValid &&
                 _layoutItemsVersion == itemsVersion &&
                 _layoutItemSpacing == itemSpacing &&
                 _layoutDefaultPadding == defaultPadding &&
-                _documentLayouts.Count == items.Count &&
-                !HasDocumentVersionChanges(items, viewportWidth))
+                !HasDocumentVersionChanges(items, _layoutWidth);
+            if (isContentUnchanged && _layoutWidth == viewportWidth)
             {
                 return;
             }
 
-            if (_layoutWidth == viewportWidth || _extentHeightsByWidth.Count > 8)
+            if (!isContentUnchanged || _extentHeightsByWidth.Count > 8)
             {
-                // The content changed, not only the width.
                 _extentHeightsByWidth.Clear();
             }
 

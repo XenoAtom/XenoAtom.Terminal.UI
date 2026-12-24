@@ -549,6 +549,32 @@ public sealed class LayoutSettleTests
         }
     }
 
+    [TestMethod]
+    public void DocumentFlowBlock_WithAnotherHeightOnceAttached_IsMeasuredWithIt()
+    {
+        // The flow is measured with one width and arranged with another. The new block ends up as high as the old one was.
+        var flow = new DocumentFlow { ItemPadding = Thickness.Zero, ItemSpacing = 0, FollowTail = false };
+        flow.Items.Add(CreateItem(detachedHeight: 3));
+        using var app = new LayoutTestApp(
+            new Host(flow, static (child, constraints) => child.Measure(constraints).Natural) { ArrangedChildWidth = 20 },
+            40,
+            9);
+        Assert.AreEqual(3, flow.DesiredSize.Height);
+
+        flow.Items[0] = CreateItem(detachedHeight: 1);
+        app.Settle();
+
+        Assert.AreEqual(3, flow.Scroll.ExtentHeight);
+        Assert.AreEqual(3, flow.DesiredSize.Height);
+
+        static DocumentFlowItem CreateItem(int detachedHeight)
+        {
+            Bar? bar = null;
+            bar = new Bar(() => new Size(3, bar!.Parent is null ? detachedHeight : 3));
+            return new DocumentFlowItem { Content = new FlowDocument().Add(bar), Padding = Thickness.Zero, Alignment = DocumentFlowAlignment.Stretch };
+        }
+    }
+
     /// <summary>
     /// Creates a visual that asks its child for a width, changes that width to the next of the given values, then measures the child
     /// under a narrower constraint for its height.
@@ -619,6 +645,8 @@ public sealed class LayoutSettleTests
 
         public int MeasureCount { get; private set; }
 
+        public int? ArrangedChildWidth { get; init; }
+
         protected override int ChildrenCount => 1;
 
         protected override Visual GetChild(int index) => _child;
@@ -632,7 +660,7 @@ public sealed class LayoutSettleTests
         protected override void ArrangeCore(in Rectangle finalRect)
         {
             _arrange?.Invoke(_child, finalRect);
-            _child.Arrange(finalRect);
+            _child.Arrange(finalRect with { Width = ArrangedChildWidth ?? finalRect.Width });
         }
     }
 
