@@ -209,6 +209,8 @@ public sealed partial class TerminalUiGenerator : IIncrementalGenerator
         bool IsVisualChildProperty,
         bool GenerateImplementation,
         string PropertyModifiers,
+        string BindMethodModifier,
+        string ExposedMemberModifier,
         string GetAccessorModifier,
         string SetAccessorModifier,
         string SetAccessorKeyword,
@@ -361,6 +363,8 @@ public sealed partial class TerminalUiGenerator : IIncrementalGenerator
                 IsVisualChildProperty: isVisualChildProperty,
                 GenerateImplementation: generateImplementation,
                 PropertyModifiers: modifiers,
+                BindMethodModifier: GetAccessibilityModifier(propertySymbol.DeclaredAccessibility),
+                ExposedMemberModifier: GetExposedMemberModifier(propertySymbol.DeclaredAccessibility),
                 GetAccessorModifier: getAccessorModifier,
                 SetAccessorModifier: setAccessorModifier,
                 SetAccessorKeyword: setAccessorKeyword,
@@ -417,7 +421,20 @@ public sealed partial class TerminalUiGenerator : IIncrementalGenerator
                 return string.Empty;
             }
 
-            return accessorAccessibility switch
+            return GetAccessibilityModifier(accessorAccessibility);
+        }
+
+        /// <summary>
+        /// Gets the modifier of the member that <c>Accessor</c> and <c>IBindings</c> have for a property.
+        /// </summary>
+        /// <remarks>
+        /// These are types of their own: the control and its derived classes could not use a private or a protected member of them.
+        /// </remarks>
+        private static string GetExposedMemberModifier(Accessibility accessibility)
+            => accessibility is Accessibility.Public or Accessibility.Protected or Accessibility.ProtectedOrInternal ? "public" : "internal";
+
+        private static string GetAccessibilityModifier(Accessibility accessibility)
+            => accessibility switch
             {
                 Accessibility.Private => "private",
                 Accessibility.Protected => "protected",
@@ -427,9 +444,7 @@ public sealed partial class TerminalUiGenerator : IIncrementalGenerator
                 Accessibility.Public => "public",
                 _ => string.Empty,
             };
-        }
 
-        
         private static bool GetBindableOption(Compilation compilation, IPropertySymbol propertySymbol, string name)
         {
             var bindableAttribute = compilation.GetTypeByMetadataName(BindableAttributeMetadataName);
@@ -1347,7 +1362,7 @@ public sealed partial class TerminalUiGenerator : IIncrementalGenerator
                     sb.Append(baseIndent).AppendLine("/// <param name=\"binding\">The binding to attach.</param>");
                     sb.Append(baseIndent).AppendLine("[global::System.ComponentModel.EditorBrowsable(global::System.ComponentModel.EditorBrowsableState.Never)]");
                     sb.Append(baseIndent).AppendLine("[global::System.CodeDom.Compiler.GeneratedCode(\"XenoAtom.Terminal.UI.SourceGen\", \"0.1.0\")]");
-                    sb.Append(baseIndent).Append("public void Bind").Append(p.PropertyName).Append("(global::XenoAtom.Terminal.UI.Binding<").Append(p.PropertyTypeFullyQualified).Append("> binding)").AppendLine();
+                    sb.Append(baseIndent).Append(p.BindMethodModifier).Append(" void Bind").Append(p.PropertyName).Append("(global::XenoAtom.Terminal.UI.Binding<").Append(p.PropertyTypeFullyQualified).Append("> binding)").AppendLine();
                     sb.Append(baseIndent).AppendLine("{");
                     if (p.IsParentVisual)
                     {
@@ -1429,7 +1444,7 @@ public sealed partial class TerminalUiGenerator : IIncrementalGenerator
                     sb.Append(baseIndent).AppendLine("    /// <summary>");
                     sb.Append(baseIndent).Append("    /// Gets an accessor representing <c>").Append(p.PropertyName).AppendLine("</c>.");
                     sb.Append(baseIndent).AppendLine("    /// </summary>");
-                    sb.Append(baseIndent).Append("    public static global::XenoAtom.Terminal.UI.BindingAccessor<").Append(p.PropertyTypeFullyQualified).Append("> ").Append(p.PropertyName).Append(" => ").Append(p.AccessorClassName).AppendLine(".Instance;");
+                    sb.Append(baseIndent).Append("    ").Append(p.ExposedMemberModifier).Append(" static global::XenoAtom.Terminal.UI.BindingAccessor<").Append(p.PropertyTypeFullyQualified).Append("> ").Append(p.PropertyName).Append(" => ").Append(p.AccessorClassName).AppendLine(".Instance;");
                     sb.AppendLine();
                 }
                 sb.Append(baseIndent).AppendLine("}");
@@ -1453,7 +1468,7 @@ public sealed partial class TerminalUiGenerator : IIncrementalGenerator
                 sb.Append(baseIndent).AppendLine("    /// <summary>");
                 sb.Append(baseIndent).Append("    /// Gets a binding representing <c>").Append(p.PropertyName).AppendLine("</c> on this instance.");
                 sb.Append(baseIndent).AppendLine("    /// </summary>");
-                sb.Append(baseIndent).Append("    global::XenoAtom.Terminal.UI.Binding<").Append(p.PropertyTypeFullyQualified).Append("> ").Append(p.PropertyName).AppendLine(" { get; }");
+                sb.Append(baseIndent).Append("    ").Append(p.ExposedMemberModifier).Append(" global::XenoAtom.Terminal.UI.Binding<").Append(p.PropertyTypeFullyQualified).Append("> ").Append(p.PropertyName).AppendLine(" { get; }");
             }
             sb.Append(baseIndent).AppendLine("}");
 

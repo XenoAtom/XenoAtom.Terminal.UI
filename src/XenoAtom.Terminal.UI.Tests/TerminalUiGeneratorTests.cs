@@ -325,6 +325,75 @@ public sealed class TerminalUiGeneratorTests
         Assert.AreEqual("two", (string)control.Label);
     }
 
+    [TestMethod]
+    [DataRow("public", "public", "public")]
+    [DataRow("protected", "protected", "public")]
+    [DataRow("protected internal", "protected internal", "public")]
+    [DataRow("internal", "internal", "internal")]
+    [DataRow("private protected", "private protected", "internal")]
+    [DataRow("private", "private", "internal")]
+    public void Generates_Members_That_Are_Not_More_Visible_Than_Their_Property(string property, string bindMethod, string accessorAndBinding)
+    {
+        var source = $$"""
+                       using XenoAtom.Terminal.UI;
+
+                       namespace Demo;
+
+                       public partial class MyControl : Visual
+                       {
+                           [Bindable]
+                           {{property}} partial int Count { get; set; }
+
+                           public int CountFromBinding => ((IBindings)this).Count.GetValue();
+
+                           public BindingAccessor CountAccessor => Accessor.Count;
+                       }
+                       """;
+
+        const System.Reflection.BindingFlags anyMember = System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic
+            | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static;
+        var control = CompileWithGenerator(source).GetType("Demo.MyControl", throwOnError: true)!;
+        Assert.AreEqual(bindMethod, Describe(control.GetMethod("BindCount", anyMember)!));
+        Assert.AreEqual(accessorAndBinding, Describe(control.GetNestedType("Accessor")!.GetProperty("Count", anyMember)!.GetMethod!));
+        Assert.AreEqual(accessorAndBinding, Describe(control.GetNestedType("IBindings")!.GetProperty("Count", anyMember)!.GetMethod!));
+
+        static string Describe(System.Reflection.MethodBase method) => method switch
+        {
+            { IsPublic: true } => "public",
+            { IsFamily: true } => "protected",
+            { IsFamilyOrAssembly: true } => "protected internal",
+            { IsAssembly: true } => "internal",
+            { IsFamilyAndAssembly: true } => "private protected",
+            _ => "private",
+        };
+    }
+
+    [TestMethod]
+    public void Generates_Bindings_For_A_Control_Whose_Base_In_Another_Assembly_Has_Internal_Ones()
+    {
+        // Button.IsPressedInside is internal.
+        const string source = """
+                              using XenoAtom.Terminal.UI;
+                              using XenoAtom.Terminal.UI.Controls;
+
+                              namespace Demo;
+
+                              public partial class CountButton : Button
+                              {
+                                  [Bindable]
+                                  public partial int Count { get; set; }
+
+                                  public static string Read()
+                                  {
+                                      var button = new CountButton { Count = 2, IsEnabled = false };
+                                      return $"{button.Bind.Count.GetValue()} {button.Bind.IsEnabled.GetValue()}";
+                                  }
+                              }
+                              """;
+
+        Assert.AreEqual("2 False", CompileWithGenerator(source).GetType("Demo.CountButton", throwOnError: true)!.GetMethod("Read")!.Invoke(null, null));
+    }
+
     private static System.Reflection.Assembly CompileWithGenerator(string source)
     {
         var parseOptions = CSharpParseOptions.Default.WithLanguageVersion(LanguageVersion.Preview);

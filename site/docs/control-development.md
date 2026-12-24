@@ -183,6 +183,7 @@ Advanced routing notes:
 
 ### `[Bindable]`
 - Generates storage, `BindingAccessor`, `IBindings`, and fluent extension methods.
+- `BindXxx` is as visible as the property. `Accessor.Xxx` and `IBindings.Xxx` are internal for a property that other assemblies cannot see.
 - For delegate properties: declare as `Delegator<TDelegate>`; fluent methods expose the underlying delegate type.
 - For `Visual` properties: the setter attaches the value as a child through `Visual.ReplaceChild`. A visual that already has a parent, or that is the control itself or one of its ancestors, is refused with an `InvalidOperationException`, and the current child stays attached. Use `ReplaceChild` as well for a child that a hand-written setter stores in a field, with the accessor of the property when it is bindable.
 
