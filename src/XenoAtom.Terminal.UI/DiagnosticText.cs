@@ -39,6 +39,7 @@ internal static class DiagnosticText
         var arguments = type.GetGenericArguments();
         if (arityIndex < 0
             || !int.TryParse(name.AsSpan(arityIndex + 1), NumberStyles.None, CultureInfo.InvariantCulture, out var arity)
+            || arity < 1
             || arity > arguments.Length)
         {
             return name;

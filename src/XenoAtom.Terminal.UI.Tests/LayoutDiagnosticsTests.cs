@@ -106,6 +106,30 @@ public sealed class LayoutDiagnosticsTests
     }
 
     [TestMethod]
+    public void SizeChangedBeforeTheVisualIsMoved_NamesTheParentThatHasUsedIt()
+    {
+        var source = new State<int>(0);
+        var moved = new Box(() => 3);
+        var first = new FirstHolder { Child = moved };
+        var second = new SecondHolder { IsVisible = false };
+        var writer = new Box(() => 10, () =>
+        {
+            if (source.Value == 1 && first.Child is not null)
+            {
+                moved.InvalidateMeasure();
+                first.Child = null;
+                second.Child = moved;
+            }
+        });
+        using var app = Start(new VStack(first, second, writer));
+
+        source.Value = 1;
+        app.Tick();
+
+        Assert.AreEqual("size of Box, already used by FirstHolder", app.App.GetLayoutRepeatReason());
+    }
+
+    [TestMethod]
     public void ChangeOfAVisualThatIsNotMeasured_DoesNotTellThatItsSizeWasUsed()
     {
         var source = new State<int>(0);
@@ -147,17 +171,23 @@ public sealed class LayoutDiagnosticsTests
     }
 
     [TestMethod]
-    [DataRow("Widget`Custom")]
-    [DataRow("Widget`")]
-    [DataRow("Widget`5")]
-    [DataRow("Widget`99999999999")]
-    public void GenericTypeOfAnotherCompiler_KeepsItsName(string name)
+    [DataRow("Widget`Custom", true)]
+    [DataRow("Widget`", true)]
+    [DataRow("Widget`5", true)]
+    [DataRow("Widget`99999999999", true)]
+    [DataRow("Widget`0", false)]
+    [DataRow("Widget`1", false)]
+    public void TypeOfAnotherCompiler_KeepsItsName(string name, bool isGeneric)
     {
         var assembly = AssemblyBuilder.DefineDynamicAssembly(new AssemblyName("Demo"), AssemblyBuilderAccess.RunAndCollect);
-        var type = assembly.DefineDynamicModule("Demo").DefineType(name, TypeAttributes.Public);
-        type.DefineGenericParameters("T");
+        var builder = assembly.DefineDynamicModule("Demo").DefineType(name, TypeAttributes.Public);
+        if (isGeneric)
+        {
+            builder.DefineGenericParameters("T");
+        }
 
-        Assert.AreEqual(name, DiagnosticText.GetName(Activator.CreateInstance(type.CreateType().MakeGenericType(typeof(int)))!));
+        var type = builder.CreateType();
+        Assert.AreEqual(name, DiagnosticText.GetName(Activator.CreateInstance(isGeneric ? type.MakeGenericType(typeof(int)) : type)!));
     }
 
     [TestMethod]
@@ -238,6 +268,30 @@ public sealed class LayoutDiagnosticsTests
 
         protected override void ArrangeCore(in Rectangle finalRect) => arrange?.Invoke();
     }
+
+    /// <summary>Holds a visual that can move to another holder.</summary>
+    private abstract class Holder : Visual
+    {
+        private Visual? _child;
+
+        public Visual? Child
+        {
+            get => _child;
+            set => ReplaceChild(ref _child, value);
+        }
+
+        protected override int ChildrenCount => _child is null ? 0 : 1;
+
+        protected override Visual GetChild(int index) => _child!;
+
+        protected override SizeHints MeasureCore(in LayoutConstraints constraints) => _child?.Measure(constraints) ?? SizeHints.Fixed(Size.Zero);
+
+        protected override void ArrangeCore(in Rectangle finalRect) => _child?.Arrange(finalRect);
+    }
+
+    private sealed class FirstHolder : Holder;
+
+    private sealed class SecondHolder : Holder;
 
     /// <summary>Raises a trigger that its child has read, both when it is measured and when it is arranged.</summary>
     private sealed class CyclingVisual : ContentVisual

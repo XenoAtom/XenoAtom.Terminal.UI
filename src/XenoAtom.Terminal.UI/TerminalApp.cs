@@ -151,15 +151,16 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
     }
 
     /// <param name="Used">What the parent had used before the change, or <see langword="null"/> when it had not used anything.</param>
+    /// <param name="User">That parent, which the visual may leave later.</param>
     /// <param name="IsInterrupted">Whether the change was made while the visual was being measured.</param>
-    private readonly record struct MeasuresBeforeChange(Visual.UsedMeasures? Used, bool IsInterrupted);
+    private readonly record struct MeasuresBeforeChange(Visual.UsedMeasures? Used, Visual? User, bool IsInterrupted);
 
     /// <param name="Impact">The first phase that has to run again.</param>
     /// <param name="Visual">The visual that has to run it.</param>
     /// <param name="Binding">The value that the visual has read before a write, or an empty binding when the visual itself has changed.</param>
     /// <param name="Phase">The phase that has read the value.</param>
-    /// <param name="IsSizeUsed">Whether the parent of the visual had already used its size.</param>
-    private readonly record struct LayoutRepeatCause(LayoutImpact Impact, Visual Visual, Binding Binding, DependencyKind Phase, bool IsSizeUsed)
+    /// <param name="SizeUser">The visual that had already used the size of the visual, if any.</param>
+    private readonly record struct LayoutRepeatCause(LayoutImpact Impact, Visual Visual, Binding Binding, DependencyKind Phase, Visual? SizeUser)
     {
         public string? Describe()
         {
@@ -173,9 +174,9 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
                 return $"{DiagnosticText.Describe(Binding)}, read by {DiagnosticText.Describe(Phase, Visual)}";
             }
 
-            return IsSizeUsed && Visual.Parent is { } parent
-                ? $"size of {DiagnosticText.GetName(Visual)}, already used by {DiagnosticText.GetName(parent)}"
-                : $"change of {DiagnosticText.GetName(Visual)} during the layout";
+            return SizeUser is null
+                ? $"change of {DiagnosticText.GetName(Visual)} during the layout"
+                : $"size of {DiagnosticText.GetName(Visual)}, already used by {DiagnosticText.GetName(SizeUser)}";
         }
     }
 
@@ -1433,7 +1434,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
         if (bindingManager.IsRunningOrWaiting(visual, DependencyKind.Measure))
         {
             // It may already be past the change.
-            _measuresBeforeChange[visual] = new MeasuresBeforeChange(Used: null, IsInterrupted: true);
+            _measuresBeforeChange[visual] = new MeasuresBeforeChange(Used: null, User: null, IsInterrupted: true);
             return;
         }
 
@@ -2079,7 +2080,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
         }
 
         // They include those kept at an earlier change.
-        _measuresBeforeChange[visual] = new MeasuresBeforeChange(used, IsInterrupted: false);
+        _measuresBeforeChange[visual] = new MeasuresBeforeChange(used, visual.Parent, IsInterrupted: false);
     }
 
     /// <summary>
@@ -2111,7 +2112,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
 
             visual.MarkMeasureDirty();
             marked = true;
-            RecordLayoutRepeat(LayoutImpact.Measure, visual, default, DependencyKind.Measure, isSizeUsed: before.Used is not null);
+            RecordLayoutRepeat(LayoutImpact.Measure, visual, default, DependencyKind.Measure, before.User);
         }
 
         _measuresBeforeChange.Clear();
@@ -2301,11 +2302,11 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
         return impact;
     }
 
-    private void RecordLayoutRepeat(LayoutImpact impact, Visual visual, Binding binding, DependencyKind phase, bool isSizeUsed = false)
+    private void RecordLayoutRepeat(LayoutImpact impact, Visual visual, Binding binding, DependencyKind phase, Visual? sizeUser = null)
     {
         if (_isInLayoutPass && _debugOverlayMetrics is not null && impact > _layoutRepeatCause.Impact)
         {
-            _layoutRepeatCause = new LayoutRepeatCause(impact, visual, binding, phase, isSizeUsed);
+            _layoutRepeatCause = new LayoutRepeatCause(impact, visual, binding, phase, sizeUser);
         }
     }
 
