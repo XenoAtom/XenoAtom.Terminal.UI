@@ -152,17 +152,9 @@ public sealed class BindingManager
             VerifyWrite(isSuppressed ? null : tracking, binding, boundValues);
         }
 
-        if (tracking is not null)
+        if (value is Visual)
         {
-            if (backingField is Visual)
-            {
-                tracking.UnregisterPlacement(backingField);
-            }
-
-            if (value is Visual)
-            {
-                tracking.RegisterPlacement(owner, value);
-            }
+            tracking?.RegisterPlacement(binding, value);
         }
 
         backingField = value;
@@ -257,16 +249,6 @@ public sealed class BindingManager
         => owner is not Threading.DispatcherObject { IsBindingSource: false } && _boundSubscriptions.TryGetValue(owner, out var boundValues)
             ? boundValues
             : null;
-
-    /// <summary>
-    /// Records that the running scope stores an element in a property or a list of another one.
-    /// </summary>
-    internal void RegisterPlacement(object owner, object element) => _tracking?.RegisterPlacement(owner, element);
-
-    /// <summary>
-    /// Records that the running scope takes an element out of a property or a list.
-    /// </summary>
-    internal void UnregisterPlacement(object element) => _tracking?.UnregisterPlacement(element);
 
     /// <summary>
     /// Gets the scope of an element that is being created.
@@ -763,8 +745,8 @@ public sealed class BindingManager
         // The reads of elements that were not attached, also part of _reads.
         private HashSet<Binding>? _unattachedReads;
 
-        // The existing elements that this scope has stored in what it has created.
-        private HashSet<object>? _placedElements;
+        // The existing visuals that this scope has stored in what it has created, with the property that holds each of them.
+        private Dictionary<object, Binding>? _placements;
 
         // Set when this scope creates its first element.
         private CreationScope _creationScope;
@@ -809,7 +791,7 @@ public sealed class BindingManager
             _reads.Clear();
             _writes.Clear();
             _unattachedReads?.Clear();
-            _placedElements?.Clear();
+            _placements?.Clear();
             _creationScope = default;
             _missedWrites?.Clear();
             _readSuppressions = 0;
@@ -904,15 +886,16 @@ public sealed class BindingManager
             return _creationScope;
         }
 
-        public void RegisterPlacement(object owner, object element)
+        /// <summary>
+        /// Records that this scope stores a visual in a property, whose owner may give it a parent only later.
+        /// </summary>
+        public void RegisterPlacement(Binding property, object visual)
         {
-            if (_creationScope.HasCreated(owner) && !_creationScope.HasCreated(element))
+            if (_creationScope.HasCreated(property.Owner) && !_creationScope.HasCreated(visual))
             {
-                (_placedElements ??= new(ReferenceEqualityComparer.Instance)).Add(element);
+                (_placements ??= new(ReferenceEqualityComparer.Instance))[visual] = property;
             }
         }
-
-        public void UnregisterPlacement(object element) => _placedElements?.Remove(element);
 
         public RunProducts? GetProducts()
         {
@@ -924,7 +907,7 @@ public sealed class BindingManager
             return new RunProducts(
                 _creationScope,
                 new HashSet<Binding>(_unattachedReads, BindingReferenceComparer.Instance),
-                _placedElements is { Count: > 0 } ? new HashSet<object>(_placedElements, ReferenceEqualityComparer.Instance) : null);
+                _placements is { Count: > 0 } ? new Dictionary<object, Binding>(_placements, ReferenceEqualityComparer.Instance) : null);
         }
 
         private bool WasUnattachedWhenRead(Binding binding)

@@ -57,7 +57,7 @@ public sealed partial class TreeNode : IVisualElement, ITrackedElement
 
     CreationScope ITrackedElement.CreatedIn => _createdIn;
 
-    ITrackedElement? ITrackedElement.Container => _owner;
+    ITrackedElement? ITrackedElement.Container => Parent ?? (ITrackedElement?)_owner;
 
     /// <summary>
     /// Gets the child nodes collection.

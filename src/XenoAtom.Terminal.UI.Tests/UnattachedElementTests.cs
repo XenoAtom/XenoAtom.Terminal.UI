@@ -290,6 +290,119 @@ public sealed class UnattachedElementTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void Factory_DependsOnAnExistingControlThatHasMovedToAnotherParent(bool isContent)
+    {
+        var existing = new Switch();
+        var other = new VStack();
+        VStack? stack = null;
+        ScrollViewer? viewer = null;
+        var factory = new ComputedVisual(() =>
+        {
+            var label = new TextBlock(existing.IsOn ? "on" : "off");
+            var isFirst = stack is null;
+            stack = new VStack(label);
+            viewer = new ScrollViewer();
+            if (isFirst && isContent)
+            {
+                viewer.Content = existing;
+            }
+            else if (isFirst)
+            {
+                stack.Children.Add(existing);
+            }
+
+            return new VStack(stack, viewer);
+        });
+        using var app = new LayoutTestApp(new VStack(factory, other));
+        stack!.Children.Remove(existing);
+        viewer!.Content = null;
+        app.Settle();
+        other.Children.Add(existing);
+        app.Settle();
+
+        existing.IsOn = true;
+        app.Settle();
+
+        Assert.AreEqual("on", app.Row(0));
+    }
+
+    [TestMethod]
+    public void Factory_DependsOnAnExistingMenuItemThatHasLeftWhatItCreated()
+    {
+        var item = new MenuItem("item");
+        MenuBar? bar = null;
+        using var app = new LayoutTestApp(new ComputedVisual(() =>
+        {
+            var isFirst = bar is null;
+            var label = new TextBlock($"enabled={item.IsEnabled}");
+            bar = new MenuBar();
+            if (isFirst)
+            {
+                bar.Items.Add(item);
+            }
+
+            return new VStack(label, bar);
+        }));
+        bar!.Items.Remove(item);
+        app.Settle();
+
+        item.IsEnabled = false;
+        app.Settle();
+
+        Assert.AreEqual("enabled=False", app.Row(0));
+    }
+
+    [TestMethod]
+    public void Factory_DependsOnAnExistingElementThatHasLeftWhatItCreated()
+    {
+        var bar = new BarChartItem("bar", 1);
+        BarChart? chart = null;
+        using var app = new LayoutTestApp(new ComputedVisual(() =>
+        {
+            var isFirst = chart is null;
+            var label = new TextBlock($"value={bar.Value}");
+            chart = new BarChart();
+            if (isFirst)
+            {
+                chart.Items.Add(bar);
+            }
+
+            return new VStack(label, chart);
+        }));
+        chart!.Items.Remove(bar);
+        app.Settle();
+
+        bar.Value = 7;
+        app.Settle();
+
+        Assert.AreEqual("value=7", app.Row(0));
+    }
+
+    [TestMethod]
+    public void Factory_DoesNotDependOnAnExistingControlOnAPageThatIsNoLongerSelected()
+    {
+        var builds = 0;
+        var existing = new Switch();
+        TabControl? tabs = null;
+        using var app = new LayoutTestApp(new ComputedVisual(() =>
+        {
+            builds++;
+            _ = existing.IsOn;
+            return tabs = new TabControl(new TabPage("first", existing), new TabPage("second", "text"));
+        }));
+        tabs!.SelectedIndex = 1;
+        app.Settle();
+
+        existing.IsOn = true;
+        app.Settle();
+
+        Assert.AreEqual(1, builds);
+        Assert.AreEqual(1, tabs.SelectedIndex);
+    }
+
+    [TestMethod]
     [DynamicData(nameof(ElementPlacements))]
     public void Factory_DoesNotDependOnAnExistingElementThatItPlacesInWhatItCreates(string name, Func<object?> read, Func<Visual> place, Action change)
     {
@@ -317,6 +430,17 @@ public sealed class UnattachedElementTests
             yield return Placement("progress task", () => task.Value, () => new ProgressTaskGroup { Tasks = { task } }, () => task.Value = 5);
             var node = new TreeNode("node");
             yield return Placement("node", () => node.IsExpanded, () => new TreeView { Roots = { node } }, () => node.IsExpanded = !node.IsExpanded);
+            var child = new TreeNode("child");
+            var tree = new TreeView();
+            yield return Placement(
+                "node below a new one, in an existing tree",
+                () => child.IsExpanded,
+                () =>
+                {
+                    tree.Roots.Add(new TreeNode("parent") { Children = { child } });
+                    return new TextBlock("text");
+                },
+                () => child.IsExpanded = !child.IsExpanded);
             var menuItem = new MenuItem("item");
             yield return Placement("menu item", () => menuItem.IsEnabled, () => new MenuBar { Items = { new MenuItem("menu") { Items = { menuItem } } } }, () => menuItem.IsEnabled = false);
 

@@ -13,6 +13,7 @@ namespace XenoAtom.Terminal.UI.Controls;
 public sealed partial class MenuItem : IVisualElement, ITrackedElement
 {
     private readonly CreationScope _createdIn = CreationScope.Current;
+    private ITrackedElement? _menu;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="MenuItem"/> class.
@@ -23,7 +24,7 @@ public sealed partial class MenuItem : IVisualElement, ITrackedElement
     {
         Header = header;
         Action = action;
-        Items = new BindableList<MenuItem>(this, "MenuItemList");
+        Items = CreateList(this, "MenuItemList");
         IsEnabled = true;
         IsVisible = true;
     }
@@ -99,7 +100,23 @@ public sealed partial class MenuItem : IVisualElement, ITrackedElement
 
     CreationScope ITrackedElement.CreatedIn => _createdIn;
 
-    ITrackedElement? ITrackedElement.Container => Header;
+    ITrackedElement? ITrackedElement.Container => _menu ?? Header;
+
+    /// <summary>
+    /// Creates the list of the items of a menu, which know that they are part of it.
+    /// </summary>
+    internal static BindableList<MenuItem> CreateList(ITrackedElement menu, string name)
+        => new(
+            menu,
+            name,
+            onAdding: item => item._menu = menu,
+            onRemoving: item =>
+            {
+                if (ReferenceEquals(item._menu, menu))
+                {
+                    item._menu = null;
+                }
+            });
 
     /// <summary>
     /// Gets or sets an optional command backing this menu item.

@@ -13,8 +13,8 @@ namespace XenoAtom.Terminal.UI;
 /// </remarks>
 /// <param name="scope">The scope of the run.</param>
 /// <param name="unattachedReads">What the run has read of elements that were not attached.</param>
-/// <param name="placedElements">The elements that the run has stored in a property or a list of what it has created.</param>
-internal sealed class RunProducts(CreationScope scope, HashSet<Binding> unattachedReads, HashSet<object>? placedElements)
+/// <param name="placements">The visuals that the run has stored in a property of what it has created, with that property.</param>
+internal sealed class RunProducts(CreationScope scope, HashSet<Binding> unattachedReads, Dictionary<object, Binding>? placements)
 {
     /// <summary>
     /// Gets a value indicating whether the owner of a value that the run has read is now part of what the run has created.
@@ -28,7 +28,7 @@ internal sealed class RunProducts(CreationScope scope, HashSet<Binding> unattach
 
         for (var element = binding.Owner as ITrackedElement; element is not null; element = element.Container)
         {
-            if (scope.HasCreated(element) || (placedElements?.Contains(element) == true && !HasLeft(element)))
+            if (scope.HasCreated(element) || IsPlaced(element))
             {
                 return true;
             }
@@ -37,6 +37,18 @@ internal sealed class RunProducts(CreationScope scope, HashSet<Binding> unattach
         return false;
     }
 
-    // One that has yet to be attached is where the run has put it.
-    private static bool HasLeft(ITrackedElement element) => element is Visual { HasBeenAttached: true, Parent: null };
+    /// <summary>
+    /// Gets a value indicating whether a visual is still where the run has put it. It may have no parent there, such as the content of
+    /// a tab page that is not selected.
+    /// </summary>
+    private bool IsPlaced(object element)
+    {
+        if (placements is null || !placements.TryGetValue(element, out var property))
+        {
+            return false;
+        }
+
+        using var _ = BindingManager.Current.SuppressReadTracking();
+        return ReferenceEquals(property.Accessor.GetValueAsObject(property.Owner), element);
+    }
 }

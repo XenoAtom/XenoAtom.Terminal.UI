@@ -109,7 +109,7 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
             BeginChange();
             // The new item first: when it is refused (a visual that already has a parent), the old one stays in place.
             AttachItem(value);
-            DetachItem(old);
+            _onRemoving?.Invoke(old);
 
             _items[index] = value;
             BindingManager.Current.NotifyListChanged(_owner, _accessor);
@@ -260,7 +260,7 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
     {
         var item = _items[index];
         BeginChange();
-        DetachItem(item);
+        _onRemoving?.Invoke(item);
         _items.RemoveAt(index);
         BindingManager.Current.NotifyListChanged(_owner, _accessor);
     }
@@ -346,32 +346,21 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
         if (item is IVisualElement)
         {
             (item as Threading.DispatcherObject)?.VerifyAccess();
-            BindingManager.Current.RegisterPlacement(_owner, item);
         }
 
         _onAdding?.Invoke(item);
     }
 
-    private void DetachItem(T item)
-    {
-        if (item is IVisualElement)
-        {
-            BindingManager.Current.UnregisterPlacement(item);
-        }
-
-        _onRemoving?.Invoke(item);
-    }
-
     private void DetachItems(int index, int count)
     {
-        if (_onRemoving is null && !BindingManager.Current.IsTracking)
+        if (_onRemoving is null)
         {
             return;
         }
 
         for (var i = 0; i < count; i++)
         {
-            DetachItem(_items[index + i]);
+            _onRemoving(_items[index + i]);
         }
     }
 
