@@ -106,30 +106,19 @@ public sealed partial class Header : Visual
     /// <inheritdoc />
     protected override void ArrangeCore(in Rectangle finalRect)
     {
-        var left = _left;
-        var center = _center;
-        var right = _right;
+        var leftW = _left is null ? 0 : Math.Min(finalRect.Width, _left.DesiredSize.Width);
+        var rightW = _right is null ? 0 : Math.Min(finalRect.Width, _right.DesiredSize.Width);
 
-        var leftW = left is null ? 0 : Math.Min(finalRect.Width, left.DesiredSize.Width);
-        var rightW = right is null ? 0 : Math.Min(finalRect.Width, right.DesiredSize.Width);
+        // A child that is arranged may replace the next one.
+        _left?.Arrange(new Rectangle(finalRect.X, finalRect.Y, leftW, 1));
+        _right?.Arrange(new Rectangle(finalRect.X + Math.Max(0, finalRect.Width - rightW), finalRect.Y, rightW, 1));
 
-        if (left is not null)
-        {
-            left.Arrange(new Rectangle(finalRect.X, finalRect.Y, leftW, 1));
-        }
-
-        if (right is not null)
-        {
-            var x = finalRect.X + Math.Max(0, finalRect.Width - rightW);
-            right.Arrange(new Rectangle(x, finalRect.Y, rightW, 1));
-        }
-
-        if (center is not null)
+        if (_center is not null)
         {
             var maxCenterWidth = Math.Max(0, finalRect.Width - leftW - rightW);
-            var w = Math.Min(maxCenterWidth, center.DesiredSize.Width);
+            var w = Math.Min(maxCenterWidth, _center.DesiredSize.Width);
             var x = finalRect.X + leftW + Math.Max(0, (maxCenterWidth - w) / 2);
-            center.Arrange(new Rectangle(x, finalRect.Y, w, 1));
+            _center.Arrange(new Rectangle(x, finalRect.Y, w, 1));
         }
     }
 

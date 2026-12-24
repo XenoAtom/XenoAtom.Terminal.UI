@@ -160,10 +160,13 @@ public sealed class LayoutInvalidationTests
     }
 
     [TestMethod]
-    [DataRow(nameof(Header))]
-    [DataRow(nameof(Footer))]
-    [DataRow(nameof(StatusBar))]
-    public void ReplacingASlotWhileAnEarlierOneIsMeasured_DoesNotMeasureTheOldVisual(string control)
+    [DataRow(nameof(Header), Phase.Measure)]
+    [DataRow(nameof(Footer), Phase.Measure)]
+    [DataRow(nameof(StatusBar), Phase.Measure)]
+    [DataRow(nameof(Header), Phase.Arrange)]
+    [DataRow(nameof(Footer), Phase.Arrange)]
+    [DataRow(nameof(StatusBar), Phase.Arrange)]
+    public void ReplacingASlotWhileAnEarlierOneIsLaidOut_LeavesTheOldVisualAlone(string control, Phase phase)
     {
         var old = new PlainModelVisual();
         Visual bar;
@@ -171,17 +174,17 @@ public sealed class LayoutInvalidationTests
         {
             case nameof(Header):
                 var header = new Header { Right = old };
-                header.Left = new ActingVisual(Phase.Measure, () => header.Right = new TextBlock("new")) { Enabled = true };
+                header.Left = new ActingVisual(phase, () => header.Right = new TextBlock("new")) { Enabled = true };
                 bar = header;
                 break;
             case nameof(Footer):
                 var footer = new Footer { Right = old };
-                footer.Left = new ActingVisual(Phase.Measure, () => footer.Right = new TextBlock("new")) { Enabled = true };
+                footer.Left = new ActingVisual(phase, () => footer.Right = new TextBlock("new")) { Enabled = true };
                 bar = footer;
                 break;
             default:
                 var status = new StatusBar { RightText = old };
-                status.LeftText = new ActingVisual(Phase.Measure, () => status.RightText = new TextBlock("new")) { Enabled = true };
+                status.LeftText = new ActingVisual(phase, () => status.RightText = new TextBlock("new")) { Enabled = true };
                 bar = status;
                 break;
         }
@@ -189,7 +192,8 @@ public sealed class LayoutInvalidationTests
         using var app = new LayoutTestApp(new VStack(bar));
 
         Assert.EndsWith("new", app.Row(0));
-        Assert.AreEqual(0, old.MeasureCount);
+        Assert.AreEqual(phase == Phase.Measure ? 0 : 1, old.MeasureCount);
+        Assert.AreEqual(0, old.ArrangeCount);
     }
 
     [TestMethod]
@@ -289,11 +293,15 @@ internal sealed class PlainModelVisual : Visual
 
     public int MeasureCount { get; private set; }
 
+    public int ArrangeCount { get; private set; }
+
     protected override SizeHints MeasureCore(in LayoutConstraints constraints)
     {
         MeasureCount++;
         return SizeHints.Fixed(new Size(3, Rows));
     }
+
+    protected override void ArrangeCore(in Rectangle finalRect) => ArrangeCount++;
 }
 
 /// <summary>
