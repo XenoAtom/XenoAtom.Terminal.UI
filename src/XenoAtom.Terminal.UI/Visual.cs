@@ -426,6 +426,7 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
 
         // The visual tree changed; parent layout caches are no longer valid.
         MarkMeasureDirty();
+        App?.RequestLayout();
     }
 
     /// <summary>
@@ -450,6 +451,7 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
 
         // The visual tree changed; parent layout caches are no longer valid.
         MarkMeasureDirty();
+        App?.RequestLayout();
     }
 
     /// <summary>
@@ -730,7 +732,8 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
         ArgumentNullException.ThrowIfNull(configure);
         _dynamicUpdates ??= new List<Action<Visual>>();
         _dynamicUpdates.Add(configure);
-        _dynamicUpdatesDirty = true;
+        MarkDynamicUpdateDirty();
+        App?.RequestLayout();
     }
 
     /// <summary>
@@ -769,6 +772,7 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
         }
 
         MarkDynamicUpdateDirty();
+        App?.RequestLayout();
     }
 
     /// <summary>
@@ -792,6 +796,7 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
         }
 
         MarkDynamicUpdateDirty();
+        App?.RequestLayout();
     }
 
     internal bool HasComputedProperty(BindingAccessor accessor)

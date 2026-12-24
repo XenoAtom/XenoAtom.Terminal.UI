@@ -96,6 +96,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
 
     private bool _pendingRenderHasLayoutImpact;
     private bool _layoutStabilizationRequested;
+    private bool _isInLayoutPass;
     private bool _pendingRenderDirtyRectValid;
     private Rectangle _pendingRenderDirtyRect;
     private bool _forceNextFullRepaint;
@@ -1311,6 +1312,21 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
         SignalWakeUp(TerminalLoopWakeReason.Render);
     }
 
+    /// <summary>
+    /// Requests a layout for a change that is not the write of a bindable property, such as an attached child.
+    /// </summary>
+    internal void RequestLayout()
+    {
+        // A layout pass measures and arranges the children that it attaches.
+        if (_isInLayoutPass)
+        {
+            return;
+        }
+
+        _pendingRenderHasLayoutImpact = true;
+        RequestRender();
+    }
+
     internal void RequestLayoutStabilization()
     {
         _layoutStabilizationRequested = true;
@@ -2020,43 +2036,51 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
         var measureTicks = 0L;
         var arrangeTicks = 0L;
 
-        for (var pass = 0; pass < MaxLayoutPasses; pass++)
+        _isInLayoutPass = true;
+        try
         {
-            // Some virtualized controls can discover during arrange that their measured extent changed (for example
-            // a realized document block whose attached size differs from its cached measured size). Those controls
-            // request a same-frame stabilization pass so rendering does not expose the intermediate layout.
-            _layoutStabilizationRequested = false;
-
-            if (metrics is not null)
+            for (var pass = 0; pass < MaxLayoutPasses; pass++)
             {
-                var t0 = Stopwatch.GetTimestamp();
-                Root.Measure(constraints);
-                measureTicks += Math.Max(0, Stopwatch.GetTimestamp() - t0);
+                // Some virtualized controls can discover during arrange that their measured extent changed (for example
+                // a realized document block whose attached size differs from its cached measured size). Those controls
+                // request a same-frame stabilization pass so rendering does not expose the intermediate layout.
+                _layoutStabilizationRequested = false;
 
-                t0 = Stopwatch.GetTimestamp();
-                var finalHeight = arrangeHeightFromDesiredSize ? Root.DesiredSize.Height : arrangeHeight;
-                Root.Arrange(new Rectangle(0, 0, arrangeWidth, finalHeight));
-                arrangeTicks += Math.Max(0, Stopwatch.GetTimestamp() - t0);
-            }
-            else
-            {
-                Root.Measure(constraints);
-                var finalHeight = arrangeHeightFromDesiredSize ? Root.DesiredSize.Height : arrangeHeight;
-                Root.Arrange(new Rectangle(0, 0, arrangeWidth, finalHeight));
-            }
+                if (metrics is not null)
+                {
+                    var t0 = Stopwatch.GetTimestamp();
+                    Root.Measure(constraints);
+                    measureTicks += Math.Max(0, Stopwatch.GetTimestamp() - t0);
 
-            var passProducedWrites = _pendingBindingWrites.Count > 0;
-            layoutProducedWrites |= passProducedWrites;
-            // Ensure any bindings updated during layout are processed before rendering (e.g. Bounds from Arrange).
-            if (passProducedWrites)
-            {
-                ProcessBindingWrites();
-            }
+                    t0 = Stopwatch.GetTimestamp();
+                    var finalHeight = arrangeHeightFromDesiredSize ? Root.DesiredSize.Height : arrangeHeight;
+                    Root.Arrange(new Rectangle(0, 0, arrangeWidth, finalHeight));
+                    arrangeTicks += Math.Max(0, Stopwatch.GetTimestamp() - t0);
+                }
+                else
+                {
+                    Root.Measure(constraints);
+                    var finalHeight = arrangeHeightFromDesiredSize ? Root.DesiredSize.Height : arrangeHeight;
+                    Root.Arrange(new Rectangle(0, 0, arrangeWidth, finalHeight));
+                }
 
-            if (!_layoutStabilizationRequested)
-            {
-                break;
+                var passProducedWrites = _pendingBindingWrites.Count > 0;
+                layoutProducedWrites |= passProducedWrites;
+                // Ensure any bindings updated during layout are processed before rendering (e.g. Bounds from Arrange).
+                if (passProducedWrites)
+                {
+                    ProcessBindingWrites();
+                }
+
+                if (!_layoutStabilizationRequested)
+                {
+                    break;
+                }
             }
+        }
+        finally
+        {
+            _isInLayoutPass = false;
         }
 
         if (metrics is not null)
