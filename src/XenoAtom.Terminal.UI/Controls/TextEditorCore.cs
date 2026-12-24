@@ -304,7 +304,7 @@ internal sealed partial class TextEditorCore
         _scroll.SetExtent(extentWidth, totalRows);
         if (options.WordWrap)
         {
-            _scroll.SetOffset(0, _scroll.OffsetY);
+            _scroll.SetOffset(0, _scroll.Peek().OffsetY);
         }
 
         if (viewportChanged)
@@ -346,7 +346,7 @@ internal sealed partial class TextEditorCore
         _scroll.SetExtent(extentWidth, totalRows);
         if (options.WordWrap)
         {
-            _scroll.SetOffset(0, _scroll.OffsetY);
+            _scroll.SetOffset(0, _scroll.Peek().OffsetY);
         }
     }
 
@@ -1430,8 +1430,8 @@ internal sealed partial class TextEditorCore
             CaretIndex: _caretIndex,
             SelectionAnchor: _selectionAnchor,
             SelectionEnd: _selectionEnd,
-            ScrollX: _scroll.OffsetX,
-            ScrollY: _scroll.OffsetY,
+            ScrollX: _scroll.Peek().OffsetX,
+            ScrollY: _scroll.Peek().OffsetY,
             PreferredColumn: _preferredColumn);
 
     private void RestoreStateSnapshot(in TextUndoRedoManager.TextEditorStateSnapshot snapshot, in TextEditorOptions options)
@@ -1725,7 +1725,7 @@ internal sealed partial class TextEditorCore
         if (options.SingleLine)
         {
             var caretCells = GetCellOffsetAtIndex(text, _caretIndex, options.TabSize);
-            var targetX = _scroll.OffsetX;
+            var targetX = _scroll.Peek().OffsetX;
 
             if (caretCells < targetX)
             {
@@ -1746,8 +1746,8 @@ internal sealed partial class TextEditorCore
         var lineIndex = snapshot.LineCount == 0 ? 0 : _layoutCache.GetLineFromRow(row).LineIndex;
         var extraRows = GetExtraRowsProvider(snapshot, options, out var extraEntryCount);
         var combinedRow = row + (extraRows?.GetPrefixRowsBeforeEntry(GetFirstExtraEntryAtOrAfterLine(extraRows, extraEntryCount, lineIndex)) ?? 0);
-        var offsetX = options.WordWrap ? 0 : _scroll.OffsetX;
-        var offsetY = _scroll.OffsetY;
+        var offsetX = options.WordWrap ? 0 : _scroll.Peek().OffsetX;
+        var offsetY = _scroll.Peek().OffsetY;
 
         if (combinedRow < offsetY)
         {

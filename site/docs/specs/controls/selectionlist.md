@@ -58,14 +58,6 @@ When items are removed, trailing entries in `Checked` are removed accordingly.
 
 ## Layout & scrolling behavior
 
-### Prepare
-
-`PrepareChildren` snapshots scroll state:
-
-- `ScrollVersion = _scroll.Version`
-
-This is the standard pattern used to avoid “read then write the same bindable” violations when `Arrange` updates the scroll model.
-
 ### Measure
 
 Measure computes a prefix area and then measures the item visuals:
@@ -82,7 +74,7 @@ When height is bounded and vertical overflow is expected, it reserves extra widt
 
 ### Arrange
 
-- Reads `_ = ScrollVersion` and ensures item visuals exist.
+- Ensures item visuals exist.
 - Updates scroll model:
   - viewport = `(innerWidth, innerHeight)`
   - extent = `(max(innerWidth, MeasuredContentWidth), itemCount)`

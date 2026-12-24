@@ -45,6 +45,7 @@ This document captures design and implementation notes for `ScrollViewer`.
 - `HorizontalOffset : int`, `VerticalOffset : int`
   - Scroll offsets for content **without** a content-owned `ScrollModel`.
   - When content provides a `ScrollModel`, offsets are kept in sync with it.
+  - An offset out of the range of the content is brought back into it by the next `Arrange`.
 
 ### Derived properties
 
@@ -81,12 +82,7 @@ This document captures design and implementation notes for `ScrollViewer`.
 
 ### Prepare
 
-`PrepareChildren`:
-
-- applies `Content` to the internal host and updates the cached `IScrollable` / `ScrollModel`
-- snapshots offsets into internal bindables (`HorizontalOffsetFromPrepare`/`VerticalOffsetFromPrepare`)
-
-The snapshot avoids reading and then writing the same bindable value during `Arrange` within the same tracking context.
+`PrepareChildren` applies `Content` to the internal host and updates the cached `IScrollable` / `ScrollModel`.
 
 ### Measure
 
@@ -110,7 +106,7 @@ Arrange computes:
   - **no model mode** may re-measure content for the final viewport width when horizontal scrolling is not needed (so width-dependent layouts like wrapping report correct height)
   - `Always` and `Hidden` bar visibility is resolved before content layout; only `Auto` bars need visibility convergence
   - bar presentation is independent from overflow, so a hidden bar still permits scrolling and an always-visible bar does not force otherwise-fitting content to scroll
-- offset clamping is applied based on `extent - viewport`
+- offsets are clamped to `extent - viewport` and written back; `HorizontalOffset` and `VerticalOffset` allow it with `AllowReadThenWrite`
 - bar ranges are updated (`Minimum=0`, `Maximum=maxOffset`, `ViewportSize=viewport`)
 - `ScrollViewerStyle` is bridged to `ScrollBarStyle` for the internal scroll bars (thickness, track style, thumb style)
 

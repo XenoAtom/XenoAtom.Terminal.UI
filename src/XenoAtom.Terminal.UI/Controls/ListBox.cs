@@ -90,9 +90,6 @@ public sealed partial class ListBox<T> : Visual, IScrollable
 
 
     [Bindable]
-    private partial int ScrollVersion { get; set; }
-
-    [Bindable]
     private partial int MeasuredContentWidth { get; set; }
 
     partial void OnSelectedIndexChanging(ref int value)
@@ -107,7 +104,7 @@ public sealed partial class ListBox<T> : Visual, IScrollable
 
         // If we already have a viewport (i.e. the control was arranged at least once), update the scroll model
         // immediately so parents like ScrollViewer can update scroll bars during the same frame.
-        if (_scroll.ViewportHeight > 0)
+        if (_scroll.Peek().ViewportHeight > 0)
         {
             EnsureSelectedVisible(value);
 
@@ -121,12 +118,6 @@ public sealed partial class ListBox<T> : Visual, IScrollable
 
     /// <inheritdoc />
     protected override Visual GetChild(int index) => _itemVisuals[index];
-
-    /// <inheritdoc />
-    protected override void PrepareChildren()
-    {
-        ScrollVersion = _scroll.Version;
-    }
 
     /// <inheritdoc />
     protected override SizeHints MeasureCore(in LayoutConstraints constraints)
@@ -166,8 +157,6 @@ public sealed partial class ListBox<T> : Visual, IScrollable
         var rect = finalRect;
         EnsureItemVisuals();
 
-        _ = ScrollVersion;
-
         var items = _itemVisuals;
         if (rect.Width <= 0 || rect.Height <= 0 || items.Count == 0)
         {
@@ -195,12 +184,6 @@ public sealed partial class ListBox<T> : Visual, IScrollable
             _ensureSelectedVisible = false;
         }
 
-        var maxOffsetY = Math.Max(0, _scroll.ExtentHeight - _scroll.ViewportHeight);
-        if (_scroll.OffsetY > maxOffsetY)
-        {
-            _scroll.SetOffset(_scroll.OffsetX, maxOffsetY);
-        }
-
         var offsetX = _scroll.OffsetX;
         var itemLeft = innerLeft + 2 - offsetX;
         var itemWidth = Math.Max(0, extentWidth - 2);
@@ -216,8 +199,6 @@ public sealed partial class ListBox<T> : Visual, IScrollable
     protected override void RenderOverride(CellBuffer buffer)
     {
         var rect = Bounds;
-
-        _ = ScrollVersion;
 
         var items = _itemVisuals;
         if (rect.Width <= 0 || rect.Height <= 0)
@@ -371,17 +352,7 @@ public sealed partial class ListBox<T> : Visual, IScrollable
             return;
         }
 
-        var viewportHeight = Math.Max(1, _scroll.ViewportHeight);
-        var offsetY = _scroll.OffsetY;
-
-        if (selectedIndex < offsetY)
-        {
-            _scroll.SetOffset(_scroll.OffsetX, selectedIndex);
-        }
-        else if (selectedIndex >= offsetY + viewportHeight)
-        {
-            _scroll.SetOffset(_scroll.OffsetX, selectedIndex - viewportHeight + 1);
-        }
+        _scroll.ScrollToMakeVisible(_scroll.Peek().OffsetX, selectedIndex);
     }
 
     private void EnsureItemVisuals()

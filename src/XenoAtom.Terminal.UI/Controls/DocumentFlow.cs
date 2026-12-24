@@ -349,14 +349,13 @@ public sealed partial class DocumentFlow : Visual, IScrollable
             return false;
         }
 
-        var viewportWidth = Scroll.ViewportWidth;
-        var viewportHeight = Scroll.ViewportHeight;
-        if (viewportWidth <= 0 || viewportHeight <= 0)
+        var scroll = Scroll.Peek();
+        if (scroll.ViewportWidth <= 0 || scroll.ViewportHeight <= 0)
         {
             return false;
         }
 
-        if (Scroll.ExtentHeight != _content.ExtentHeight)
+        if (scroll.ExtentHeight != _content.ExtentHeight)
         {
             return false;
         }
@@ -373,15 +372,13 @@ public sealed partial class DocumentFlow : Visual, IScrollable
                     return false;
                 }
 
-                if (!_content.TryGetItemRange(itemIndex, viewportWidth, out var itemTop, out _))
+                if (!_content.TryGetItemRange(itemIndex, scroll.ViewportWidth, out var itemTop, out _))
                 {
                     return false;
                 }
 
-                var maxVerticalOffset = Math.Max(0, Scroll.ExtentHeight - viewportHeight);
-                var target = Math.Clamp(itemTop, 0, maxVerticalOffset);
                 _pendingScrollToItemIndex = -1;
-                Scroll.SetOffset(Scroll.OffsetX, target);
+                Scroll.SetOffset(scroll.OffsetX, itemTop);
                 return true;
             }
 
@@ -391,7 +388,7 @@ public sealed partial class DocumentFlow : Visual, IScrollable
             }
 
             _pendingFollowTailScroll = false;
-            Scroll.SetOffset(Scroll.OffsetX, int.MaxValue);
+            Scroll.SetOffset(scroll.OffsetX, int.MaxValue);
             return true;
         }
         finally
@@ -402,6 +399,9 @@ public sealed partial class DocumentFlow : Visual, IScrollable
 
     private bool TryScrollToItemCore(int itemIndex)
     {
+        // An update that scrolls to an item must not depend on the layout of the items.
+        using var _ = BindingManager.Current.SuppressReadTracking();
+
         if ((uint)itemIndex >= (uint)_items.Count)
         {
             return false;
@@ -488,8 +488,7 @@ public sealed partial class DocumentFlow : Visual, IScrollable
 
         if (preserveViewport && removedHeight > 0)
         {
-            var target = Math.Max(0, _content.Scroll.OffsetY - removedHeight);
-            _content.Scroll.SetOffset(_content.Scroll.OffsetX, target);
+            Scroll.ScrollBy(0, -removedHeight);
         }
     }
 
@@ -562,17 +561,9 @@ public sealed partial class DocumentFlow : Visual, IScrollable
                 MaxRecycledVisuals);
         }
 
-        [Bindable]
-        private partial int ScrollVersion { get; set; }
-
         protected override int ChildrenCount => _activeChildren.Count;
 
         protected override Visual GetChild(int index) => _activeChildren[index];
-
-        protected override void PrepareChildren()
-        {
-            ScrollVersion = _scroll.Version;
-        }
 
         public int GetHeadHeight(int itemCount)
         {
@@ -642,8 +633,6 @@ public sealed partial class DocumentFlow : Visual, IScrollable
 
         protected override void ArrangeCore(in Rectangle finalRect)
         {
-            _ = ScrollVersion;
-
             if (finalRect.Width <= 0 || finalRect.Height <= 0)
             {
                 _scroll.SetViewport(0, 0);
@@ -677,8 +666,6 @@ public sealed partial class DocumentFlow : Visual, IScrollable
 
         protected override void RenderOverride(CellBuffer buffer)
         {
-            _ = ScrollVersion;
-
             var rect = Bounds;
             if (rect.Width <= 0 || rect.Height <= 0)
             {

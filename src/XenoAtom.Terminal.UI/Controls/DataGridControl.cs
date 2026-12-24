@@ -676,9 +676,6 @@ public sealed partial class DataGridControl : Visual, IScrollable, ISelectionOwn
     }
 
     [Bindable]
-    private partial int ScrollVersion { get; set; }
-
-    [Bindable]
     private partial int SourceVersion { get; set; }
 
     [Bindable]
@@ -692,9 +689,6 @@ public sealed partial class DataGridControl : Visual, IScrollable, ISelectionOwn
 
     [Bindable]
     private partial bool IsTableSelected { get; set; }
-
-    [Bindable]
-    private partial int ActiveEditorScrollVersion { get; set; }
 
     [Bindable]
     private partial int ActiveMatchVersion { get; set; }
@@ -921,9 +915,6 @@ public sealed partial class DataGridControl : Visual, IScrollable, ISelectionOwn
     /// <inheritdoc />
     protected override void PrepareChildren()
     {
-        ScrollVersion = _scroll.Version;
-        ActiveEditorScrollVersion = _activeEditor is IScrollable scrollable ? scrollable.Scroll.Version : 0;
-
         _ = SourceVersion;
 
         // Hovered resize/sort handles are tracked from pointer move events. When the pointer leaves the grid,
@@ -999,8 +990,6 @@ public sealed partial class DataGridControl : Visual, IScrollable, ISelectionOwn
     {
         var rect = finalRect;
 
-        _ = ScrollVersion;
-        _ = ActiveEditorScrollVersion;
         _ = MeasuredContentWidth;
         _ = ColumnWidthVersion;
         _ = ShowRowAnchor;
@@ -1051,11 +1040,7 @@ public sealed partial class DataGridControl : Visual, IScrollable, ISelectionOwn
         EnsureCellVisuals(snapshot, rect, headerHeight, filterHeight, frozenRows, frozenColumns);
 
         // Row heights are known now: refine the row-based viewport so scroll clamping and paging match the rows that actually fit.
-        var refinedViewportHeight = ComputeRowsViewportHeight(snapshot, scrollViewportHeight, frozenRows);
-        if (refinedViewportHeight != _scroll.ViewportHeight)
-        {
-            _scroll.SetViewport(scrollViewportWidth, refinedViewportHeight);
-        }
+        _scroll.SetViewport(scrollViewportWidth, ComputeRowsViewportHeight(snapshot, scrollViewportHeight, frozenRows));
 
         // Row heights are only discovered while arranging. When they differ from the rows height used by the last measure
         // (e.g. multi-line rows in an auto-sized grid), invalidate the measure dependency and request a same-frame
@@ -1095,7 +1080,6 @@ public sealed partial class DataGridControl : Visual, IScrollable, ISelectionOwn
             return;
         }
 
-        _ = ScrollVersion;
         _ = SourceVersion;
         _ = IsTableSelected;
         _ = HoveredResizeColumnIndex;
@@ -3434,8 +3418,8 @@ public sealed partial class DataGridControl : Visual, IScrollable, ISelectionOwn
             // Vertical scrolling is row based: keep the current row inside the window of visible rows,
             // taking the height of each row into account so that multi-line rows are not left clipped.
             var rowCount = snapshot.RowCount;
-            var firstVisibleRow = frozenRows + _scroll.OffsetY;
-            var offsetY = _scroll.OffsetY;
+            var offsetY = _scroll.Peek().OffsetY;
+            var firstVisibleRow = frozenRows + offsetY;
 
             var availableHeight = Math.Max(1, viewportHeightLines);
             var frozenRowCount = Math.Min(rowCount, Math.Max(0, frozenRows));
@@ -3487,17 +3471,14 @@ public sealed partial class DataGridControl : Visual, IScrollable, ISelectionOwn
                 }
             }
 
-            if (offsetY != _scroll.OffsetY)
-            {
-                _scroll.SetOffset(_scroll.OffsetX, offsetY);
-            }
+            _scroll.SetOffset(_scroll.Peek().OffsetX, offsetY);
         }
 
         if (cell.Column >= frozenColumns && (uint)cell.Column < (uint)_resolvedColumnStarts.Length)
         {
             var frozenWidth = SumColumnsWidth(0, frozenColumns);
             var x = _resolvedColumnStarts[cell.Column] - frozenWidth;
-            _scroll.ScrollToMakeVisible(x, _scroll.OffsetY);
+            _scroll.ScrollToMakeVisible(x, _scroll.Peek().OffsetY);
         }
     }
 

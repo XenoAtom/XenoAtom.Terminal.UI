@@ -2,8 +2,11 @@
 // Licensed under the BSD-Clause 2 license.
 // See license.txt file in the project root for full license information.
 
+using XenoAtom.Terminal.UI.Collections;
 using XenoAtom.Terminal.UI.Controls;
 using XenoAtom.Terminal.UI.DataGrid;
+using XenoAtom.Terminal.UI.Scrolling;
+using XenoAtom.Terminal.UI.Text;
 
 namespace XenoAtom.Terminal.UI.Tests;
 
@@ -145,6 +148,103 @@ public sealed class LayoutConsistencyTests
 
         void Add(string name, int words)
             => flow.Items.Add(new DocumentFlowItem { Content = new FlowDocument().AddParagraph($"{name} {CreateWords("word", words)}") });
+    }
+
+    [TestMethod]
+    [DataRow("ListBox")]
+    [DataRow("OptionList")]
+    [DataRow("RadioButtonList")]
+    [DataRow("SelectionList")]
+    public void List_InAScrollViewer(string control)
+    {
+        var rows = Enumerable.Range(0, 30).Select(static i => CreateRow(i)).ToArray();
+        (Visual List, BindableList<string> Items, Action<int> Select) tested;
+        switch (control)
+        {
+            case "ListBox":
+                var listBox = new ListBox<string>(rows);
+                tested = (listBox, listBox.Items, index => listBox.SelectedIndex = index);
+                break;
+            case "OptionList":
+                var optionList = new OptionList<string>(rows);
+                tested = (optionList, optionList.Items, index => optionList.SelectedIndex = index);
+                break;
+            case "RadioButtonList":
+                var radioButtonList = new RadioButtonList<string>(rows);
+                tested = (radioButtonList, radioButtonList.Items, index => radioButtonList.SelectedIndex = index);
+                break;
+            default:
+                var selectionList = new SelectionList<string>(rows);
+                tested = (selectionList, selectionList.Items, index => selectionList.SelectedIndex = index);
+                break;
+        }
+
+        var (list, items, select) = tested;
+        VerifyScrollable(list, random =>
+        {
+            switch (random.Next(4))
+            {
+                case 0:
+                    select(random.Next(items.Count));
+                    return "select";
+                case 1:
+                    items.Insert(random.Next(items.Count), CreateRow(random.Next(100)));
+                    return "insert";
+                case 2 when items.Count > 1:
+                    items.RemoveRange(0, random.Next(1, Math.Min(12, items.Count)));
+                    return "remove";
+                default:
+                    items.Add(CreateRow(random.Next(100)));
+                    return "add";
+            }
+        });
+
+        static string CreateRow(int i) => $"row {i:000} {new string('x', i % 60)}";
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void TextEditor_InAScrollViewer(bool isCodeEditor)
+    {
+        TextEditorBase editor = isCodeEditor ? new CodeEditor(CreateLines(30)) : new TextArea(CreateLines(30));
+        Action<string> setText = isCodeEditor ? text => ((CodeEditor)editor).Text = text : text => ((TextArea)editor).Text = text;
+        VerifyScrollable(editor, random =>
+        {
+            switch (random.Next(3))
+            {
+                case 0:
+                    editor.CaretIndex = random.Next(editor.TextDocument.CurrentSnapshot.Length + 1);
+                    return "caret";
+                case 1:
+                    editor.WordWrap = !editor.WordWrap;
+                    return "wrap";
+                default:
+                    setText(CreateLines(random.Next(1, 40)));
+                    return "text";
+            }
+        });
+
+        static string CreateLines(int count) => string.Join('\n', Enumerable.Range(0, count).Select(static i => $"line {i:000} {CreateWords("word", i % 17)}"));
+    }
+
+    /// <summary>
+    /// Verifies a control with a scroll model, below a text that shows the values of the model.
+    /// </summary>
+    private static void VerifyScrollable(Visual control, Func<Random, string> change)
+    {
+        var scroll = ((IScrollable)control).Scroll;
+        var status = new TextBlock(() => $"{scroll.OffsetX},{scroll.OffsetY} {scroll.ViewportWidth}x{scroll.ViewportHeight} of {scroll.ExtentWidth}x{scroll.ExtentHeight}");
+        VerifyControl(new DockLayout().Bottom(status).Content(new ScrollViewer(control)), random =>
+        {
+            if (random.Next(2) == 0)
+            {
+                return change(random);
+            }
+
+            scroll.ScrollBy(random.Next(-9, 10), random.Next(-9, 10));
+            return "scroll";
+        });
     }
 
     private static void VerifyControl(Visual control, Func<Random, string> change)

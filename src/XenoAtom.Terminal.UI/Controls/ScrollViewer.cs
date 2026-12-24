@@ -34,9 +34,6 @@ public sealed partial class ScrollViewer : Visual
     private bool _showVerticalBar;
     private ScrollBarStyle? _internalScrollBarStyle;
     private bool _syncingOffsets;
-    private bool _offsetSyncQueuedAfterTracking;
-    private int _pendingSyncedHorizontalOffset;
-    private int _pendingSyncedVerticalOffset;
     private int _oldHorizontalOffsetForEvent;
     private int _oldVerticalOffsetForEvent;
 
@@ -183,9 +180,6 @@ public sealed partial class ScrollViewer : Visual
             _contentHost.SetContent(content);
             UpdateContentScrollable(content as IScrollable);
         }
-
-        VerticalOffsetFromPrepare = VerticalOffset;
-        HorizontalOffsetFromPrepare = HorizontalOffset;
     }
 
     /// <summary>
@@ -235,20 +229,20 @@ public sealed partial class ScrollViewer : Visual
     /// <summary>
     /// Gets or sets the vertical scroll offset.
     /// </summary>
-    [Bindable]
+    /// <remarks>
+    /// An offset out of the range of the content is brought back into it when the viewer is arranged.
+    /// </remarks>
+    [Bindable(AllowReadThenWrite = true)]
     public partial int VerticalOffset { get; set; }
 
     /// <summary>
     /// Gets or sets the horizontal scroll offset.
     /// </summary>
-    [Bindable]
+    /// <remarks>
+    /// An offset out of the range of the content is brought back into it when the viewer is arranged.
+    /// </remarks>
+    [Bindable(AllowReadThenWrite = true)]
     public partial int HorizontalOffset { get; set; }
-
-    [Bindable]
-    private partial int VerticalOffsetFromPrepare { get; set; }
-
-    [Bindable]
-    private partial int HorizontalOffsetFromPrepare { get; set; }
 
     [RoutedEvent(RoutingStrategy.Bubble)]
     private void OnOffsetChanged(ScrollValueChangedEventArgs e) { }
@@ -271,7 +265,7 @@ public sealed partial class ScrollViewer : Visual
     {
         if (!_syncingOffsets && VerticalScrollEnabled && _contentScrollModel is not null)
         {
-            _contentScrollModel.SetOffset(_contentScrollModel.OffsetX, value);
+            _contentScrollModel.SetOffset(_contentScrollModel.Peek().OffsetX, value);
         }
 
         if (_oldVerticalOffsetForEvent != value)
@@ -289,7 +283,7 @@ public sealed partial class ScrollViewer : Visual
     {
         if (!_syncingOffsets && HorizontalScrollEnabled && _contentScrollModel is not null)
         {
-            _contentScrollModel.SetOffset(value, _contentScrollModel.OffsetY);
+            _contentScrollModel.SetOffset(value, _contentScrollModel.Peek().OffsetY);
         }
 
         if (_oldHorizontalOffsetForEvent != value)
@@ -394,9 +388,6 @@ public sealed partial class ScrollViewer : Visual
         var v = 0;
         var hOffset = 0;
 
-        var verticalOffset = VerticalOffsetFromPrepare;
-        var horizontalOffset = HorizontalOffsetFromPrepare;
-
         if (useContentScroll)
         {
             var scrollModel = _contentScrollModel;
@@ -461,12 +452,8 @@ public sealed partial class ScrollViewer : Visual
 
             v = verticalScrollEnabled ? Math.Clamp(scrollModel.OffsetY, 0, maxVerticalOffset) : 0;
             hOffset = horizontalScrollEnabled ? Math.Clamp(scrollModel.OffsetX, 0, maxHorizontalOffset) : 0;
-            if (v != scrollModel.OffsetY || hOffset != scrollModel.OffsetX)
-            {
-                scrollModel.SetOffset(hOffset, v);
-            }
-
-            RequestOffsetStateSync(hOffset, v);
+            scrollModel.SetOffset(hOffset, v);
+            SetOffsets(hOffset, v);
 
             _verticalBar.Minimum = 0;
             _verticalBar.Maximum = maxVerticalOffset;
@@ -567,9 +554,9 @@ public sealed partial class ScrollViewer : Visual
             var maxVerticalOffset = Math.Max(0, extentHeight - contentViewportHeight);
             var maxHorizontalOffset = Math.Max(0, extentWidth - contentViewportWidth);
 
-            v = verticalScrollEnabled ? Math.Clamp(verticalOffset, 0, maxVerticalOffset) : 0;
-            hOffset = horizontalScrollEnabled ? Math.Clamp(horizontalOffset, 0, maxHorizontalOffset) : 0;
-            RequestOffsetStateSync(hOffset, v);
+            v = verticalScrollEnabled ? Math.Clamp(VerticalOffset, 0, maxVerticalOffset) : 0;
+            hOffset = horizontalScrollEnabled ? Math.Clamp(HorizontalOffset, 0, maxHorizontalOffset) : 0;
+            SetOffsets(hOffset, v);
 
             _verticalBar.Minimum = 0;
             _verticalBar.Maximum = maxVerticalOffset;
@@ -803,7 +790,6 @@ public sealed partial class ScrollViewer : Visual
         if (_contentScrollModel is not null)
         {
             _contentScrollModel.Changed += _contentScrollModelChanged;
-            SyncOffsetsFromScrollModel();
         }
     }
 
@@ -811,19 +797,10 @@ public sealed partial class ScrollViewer : Visual
     {
         // Keep ScrollViewer offsets in sync with content-owned scroll models (e.g. TextArea).
         // This is required even without an attached TerminalApp (unit tests can call SetOffset directly).
-        SyncOffsetsFromScrollModel();
-    }
-
-    private void SyncOffsetsFromScrollModel()
-    {
-        if (_contentScrollModel is null)
+        if (_contentScrollModel is { } scrollModel)
         {
-            return;
+            SetOffsets(HorizontalScrollEnabled ? scrollModel.OffsetX : 0, VerticalScrollEnabled ? scrollModel.OffsetY : 0);
         }
-
-        var horizontalOffset = HorizontalScrollEnabled ? _contentScrollModel.OffsetX : 0;
-        var verticalOffset = VerticalScrollEnabled ? _contentScrollModel.OffsetY : 0;
-        RequestOffsetStateSync(horizontalOffset, verticalOffset);
     }
 
     private void OnVerticalBarValueChanged(object? sender, ScrollValueChangedEventArgs e)
@@ -871,35 +848,12 @@ public sealed partial class ScrollViewer : Visual
         applyValue(this, newValue);
     }
 
-    private void RequestOffsetStateSync(int horizontalOffset, int verticalOffset)
+    /// <summary>
+    /// Sets the offsets to those of the content, without scrolling it.
+    /// </summary>
+    private void SetOffsets(int horizontalOffset, int verticalOffset)
     {
-        _pendingSyncedHorizontalOffset = horizontalOffset;
-        _pendingSyncedVerticalOffset = verticalOffset;
-
-        if (_offsetSyncQueuedAfterTracking)
-        {
-            return;
-        }
-
-        var bindingManager = BindingManager.Current;
-        if (bindingManager.IsTracking)
-        {
-            _offsetSyncQueuedAfterTracking = true;
-            bindingManager.RunAfterTracking(() =>
-            {
-                _offsetSyncQueuedAfterTracking = false;
-                ApplyOffsetStateSync(_pendingSyncedHorizontalOffset, _pendingSyncedVerticalOffset);
-            });
-            return;
-        }
-
-        ApplyOffsetStateSync(horizontalOffset, verticalOffset);
-    }
-
-    private void ApplyOffsetStateSync(int horizontalOffset, int verticalOffset)
-    {
-        var currentHorizontalOffset = HorizontalOffset;
-        var currentVerticalOffset = VerticalOffset;
+        var (currentHorizontalOffset, currentVerticalOffset) = (HorizontalOffset, VerticalOffset);
         if (currentHorizontalOffset == horizontalOffset && currentVerticalOffset == verticalOffset)
         {
             return;
@@ -915,6 +869,10 @@ public sealed partial class ScrollViewer : Visual
         {
             _syncingOffsets = false;
         }
+
+        // An arrange goes on with the new values: it has not missed this write.
+        _ = HorizontalOffset;
+        _ = VerticalOffset;
     }
 
     private sealed partial class ContentViewportHost : Visual

@@ -163,20 +163,8 @@ Integration with ScrollViewer:
 - TreeView handles mouse wheel events itself (scroll by 1 row), and this works when hosted in a ScrollViewer because the
   ScrollViewer reads offsets from the scroll model.
 
-### Binding model loop avoidance (ScrollVersion)
-
-`ScrollModel.Version` is a bindable property that changes when viewport/extent/offset change.
-
-TreeView both:
-- reads scroll state during layout/render
-- and writes scroll state during arrange (SetViewport/SetExtent/SetOffset)
-
-To avoid "read then write the same bindable in one tracking context" errors, TreeView uses the standard pattern:
-- in `PrepareChildren`, copy `Scroll.Version` into a private bindable `ScrollVersion`
-- in `ArrangeCore` and `RenderOverride`, read `ScrollVersion` (not `Scroll.Version`)
-- when selection is reconciled during `PrepareChildren`, clamp against the internal selected-index snapshot rather than re-reading the bindable `SelectedIndex`
-
-This decouples the binding dependency read from the writes performed during arrange.
+When the selection is reconciled during `PrepareChildren`, it is clamped against an internal snapshot of the selected index, because
+`SelectedIndex` cannot be read and then written in the same run.
 
 TreeView also stores `MeasuredContentWidth` as a private bindable so arrange can re-run when content width changes.
 

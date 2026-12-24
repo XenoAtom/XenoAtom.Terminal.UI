@@ -547,18 +547,8 @@ needing a `(row, column)` pair in the context.
 - `Scroll.OffsetY` = first visible data row index in the scrollable region
 - `Scroll.OffsetX` = horizontal cell offset in columns *in cell units* (not column indices)
 
-Implementation guidance (binding-driven invalidation):
-
-- `DataGrid` MUST NOT rely on manual invalidation APIs.
-- Because `ScrollModel` can be changed externally (e.g. `ScrollViewer` dragging scroll bars), `DataGrid` SHOULD bind its
-  layout/rendering to `ScrollModel.Version` using the established `ScrollVersion` pattern used by other `IScrollable`
-  controls (e.g. `TreeView`):
-
-  - store a private bindable `ScrollVersion` on the control,
-  - update it during `PrepareChildren()` (`ScrollVersion = Scroll.Version;`),
-  - read it in `ArrangeCore` and `RenderOverride` (`_ = ScrollVersion;`).
-
-This ensures arrange/render reruns when offsets/extents change, without reintroducing dependency loops.
+`DataGrid` MUST NOT rely on manual invalidation APIs. Each value of a `ScrollModel` is bindable: `ArrangeCore` and
+`RenderOverride` read the offsets they use, and run again when these change, also when a `ScrollViewer` changes them.
 
 Extent computation:
 

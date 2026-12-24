@@ -675,6 +675,9 @@ public sealed partial class LogControl : Visual, ISelectionOwner
 
     private void AppendLinesCore(ReadOnlySpan<char> text, bool isMarkup)
     {
+        // An update that appends a line must not depend on the lines and the offset, which this changes: it would append another.
+        using var _ = BindingManager.Current.SuppressReadTracking();
+
         // Split the input into hard lines (Append*Line implies line semantics).
         if (isMarkup)
         {
@@ -823,7 +826,7 @@ public sealed partial class LogControl : Visual, ISelectionOwner
 
             if (removedRows > 0)
             {
-                _scrollViewer.VerticalOffset = Math.Max(0, _scrollViewer.VerticalOffset - removedRows);
+                _scrollViewer.VerticalOffset = Math.Max(0, _scrollViewer.Bind.VerticalOffset.Peek() - removedRows);
             }
         }
 
@@ -1012,7 +1015,7 @@ public sealed partial class LogControl : Visual, ISelectionOwner
         var viewportHeight = Math.Max(1, _scrollViewer.ViewportHeight);
         var maxOffset = Math.Max(0, _content.ExtentHeight - viewportHeight);
 
-        var offset = _scrollViewer.VerticalOffset;
+        var offset = _scrollViewer.Bind.VerticalOffset.Peek();
         if (row < offset)
         {
             offset = row;

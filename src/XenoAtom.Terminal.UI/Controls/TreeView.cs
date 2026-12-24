@@ -95,7 +95,7 @@ public sealed partial class TreeView : Visual, IScrollable
 
         // If we already have a viewport (i.e. the control was arranged at least once), update the scroll model
         // immediately so parents like ScrollViewer can update scroll bars during the same frame.
-        if (_scroll.ViewportHeight > 0)
+        if (_scroll.Peek().ViewportHeight > 0)
         {
             EnsureSelectedVisible(value);
             _ensureSelectedVisible = false;
@@ -106,9 +106,6 @@ public sealed partial class TreeView : Visual, IScrollable
     /// Gets the scroll model for this tree view.
     /// </summary>
     public ScrollModel Scroll => _scroll;
-
-    [Bindable]
-    private partial int ScrollVersion { get; set; }
 
     [Bindable]
     private partial int MeasuredContentWidth { get; set; }
@@ -125,7 +122,6 @@ public sealed partial class TreeView : Visual, IScrollable
     /// <inheritdoc />
     protected override void PrepareChildren()
     {
-        ScrollVersion = _scroll.Version;
         if (!IsHovered)
         {
             HoveredIndex = -1;
@@ -271,8 +267,6 @@ public sealed partial class TreeView : Visual, IScrollable
     /// <inheritdoc />
     protected override void ArrangeCore(in Rectangle finalRect)
     {
-        _ = ScrollVersion;
-
         var style = GetStyle<TreeViewStyle>();
         var innerLeft = finalRect.X;
         var innerTop = finalRect.Y;
@@ -300,12 +294,6 @@ public sealed partial class TreeView : Visual, IScrollable
             _ensureSelectedVisible = false;
         }
 
-        var maxOffsetY = Math.Max(0, _scroll.ExtentHeight - _scroll.ViewportHeight);
-        if (_scroll.OffsetY > maxOffsetY)
-        {
-            _scroll.SetOffset(_scroll.OffsetX, maxOffsetY);
-        }
-
         var scrollOffset = _scroll.OffsetY;
         var offsetX = _scroll.OffsetX;
         for (var i = 0; i < count; i++)
@@ -328,8 +316,6 @@ public sealed partial class TreeView : Visual, IScrollable
     protected override void RenderOverride(CellBuffer buffer)
     {
         var rect = Bounds;
-
-        _ = ScrollVersion;
 
         if (rect.Width <= 0 || rect.Height <= 0)
         {
@@ -572,17 +558,7 @@ public sealed partial class TreeView : Visual, IScrollable
             return;
         }
 
-        var viewportHeight = Math.Max(1, _scroll.ViewportHeight);
-        var offsetY = _scroll.OffsetY;
-
-        if (selectedIndex < offsetY)
-        {
-            _scroll.SetOffset(_scroll.OffsetX, selectedIndex);
-        }
-        else if (selectedIndex >= offsetY + viewportHeight)
-        {
-            _scroll.SetOffset(_scroll.OffsetX, selectedIndex - viewportHeight + 1);
-        }
+        _scroll.ScrollToMakeVisible(_scroll.Peek().OffsetX, selectedIndex);
     }
 
     /// <inheritdoc />

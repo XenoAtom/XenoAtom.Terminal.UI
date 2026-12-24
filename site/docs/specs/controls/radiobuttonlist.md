@@ -53,14 +53,6 @@ Build rules per item:
 
 ## Layout & scrolling behavior
 
-### Prepare
-
-`PrepareChildren` snapshots the scroll model version into a bindable:
-
-- `ScrollVersion = _scroll.Version`
-
-`Arrange` and `Render` then read `ScrollVersion` as a dependency while still being able to update the underlying `ScrollModel` safely.
-
 ### Measure
 
 - Computes a glyph “prefix width”:
@@ -74,7 +66,7 @@ When height is bounded and vertical overflow is expected, it reserves extra widt
 
 ### Arrange
 
-- Reads `_ = ScrollVersion` and ensures item visuals exist.
+- Ensures item visuals exist.
 - Updates scroll model:
   - viewport = `(innerWidth, innerHeight)`
   - extent = `(max(innerWidth, MeasuredContentWidth), itemCount)`

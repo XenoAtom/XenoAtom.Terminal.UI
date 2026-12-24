@@ -112,10 +112,7 @@ public sealed class DocumentFlowDemo : ControlsDemoBase
             });
 
         var status = new TextBlock(() =>
-        {
-            _ = flow.Scroll.Version;
-            return $"FollowTail: {(flow.FollowTail ? "On" : "Off")}  OffsetY: {flow.Scroll.OffsetY}  Extent: {flow.Scroll.ExtentHeight}  Viewport: {flow.Scroll.ViewportHeight}";
-        });
+            $"FollowTail: {(flow.FollowTail ? "On" : "Off")}  OffsetY: {flow.Scroll.OffsetY}  Extent: {flow.Scroll.ExtentHeight}  Viewport: {flow.Scroll.ViewportHeight}");
 
         var settings = new HStack(
                 new CheckBox("Auto tail").IsChecked(() => flow.FollowTail).IsEnabled(false),

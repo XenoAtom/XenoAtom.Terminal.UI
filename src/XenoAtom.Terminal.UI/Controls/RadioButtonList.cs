@@ -98,9 +98,6 @@ public sealed partial class RadioButtonList<T> : Visual, IScrollable
     public partial DataTemplate<T> ItemTemplate { get; set; }
 
     [Bindable]
-    private partial int ScrollVersion { get; set; }
-
-    [Bindable]
     private partial int MeasuredContentWidth { get; set; }
 
     partial void OnSelectedIndexChanging(ref int value)
@@ -113,7 +110,7 @@ public sealed partial class RadioButtonList<T> : Visual, IScrollable
     {
         _ensureSelectedVisible = true;
 
-        if (_scroll.ViewportHeight > 0)
+        if (_scroll.Peek().ViewportHeight > 0)
         {
             EnsureSelectedVisible(value);
             _ensureSelectedVisible = false;
@@ -126,12 +123,6 @@ public sealed partial class RadioButtonList<T> : Visual, IScrollable
 
     /// <inheritdoc />
     protected override Visual GetChild(int index) => _itemVisuals[index];
-
-    /// <inheritdoc />
-    protected override void PrepareChildren()
-    {
-        ScrollVersion = _scroll.Version;
-    }
 
     /// <inheritdoc />
     protected override SizeHints MeasureCore(in LayoutConstraints constraints)
@@ -174,8 +165,6 @@ public sealed partial class RadioButtonList<T> : Visual, IScrollable
     {
         EnsureItemVisuals();
 
-        _ = ScrollVersion;
-
         var rect = finalRect;
         if (rect.Width <= 0 || rect.Height <= 0 || _itemVisuals.Count == 0)
         {
@@ -207,12 +196,6 @@ public sealed partial class RadioButtonList<T> : Visual, IScrollable
             _ensureSelectedVisible = false;
         }
 
-        var maxOffsetY = Math.Max(0, _scroll.ExtentHeight - _scroll.ViewportHeight);
-        if (_scroll.OffsetY > maxOffsetY)
-        {
-            _scroll.SetOffset(_scroll.OffsetX, maxOffsetY);
-        }
-
         var offsetX = _scroll.OffsetX;
         var itemLeft = innerLeft + prefixWidth - offsetX;
         var itemWidth = Math.Max(0, extentWidth - prefixWidth);
@@ -228,8 +211,6 @@ public sealed partial class RadioButtonList<T> : Visual, IScrollable
     protected override void RenderOverride(CellBuffer buffer)
     {
         var rect = Bounds;
-
-        _ = ScrollVersion;
 
         if (rect.Width <= 0 || rect.Height <= 0)
         {
@@ -383,17 +364,7 @@ public sealed partial class RadioButtonList<T> : Visual, IScrollable
             return;
         }
 
-        var viewportHeight = Math.Max(1, _scroll.ViewportHeight);
-        var offsetY = _scroll.OffsetY;
-
-        if (selectedIndex < offsetY)
-        {
-            _scroll.SetOffset(_scroll.OffsetX, selectedIndex);
-        }
-        else if (selectedIndex >= offsetY + viewportHeight)
-        {
-            _scroll.SetOffset(_scroll.OffsetX, selectedIndex - viewportHeight + 1);
-        }
+        _scroll.ScrollToMakeVisible(_scroll.Peek().OffsetX, selectedIndex);
     }
 
     private void EnsureItemVisuals()

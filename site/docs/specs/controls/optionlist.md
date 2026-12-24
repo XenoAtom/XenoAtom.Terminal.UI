@@ -75,15 +75,6 @@ The library provides `OptionListItem : Visual` as a convenient row visual for me
 
 ## Layout & scrolling behavior
 
-### PrepareChildren and scroll version
-
-`PrepareChildren` snapshots scroll state:
-
-- `ScrollVersion = _scroll.Version`
-
-`Arrange` and `Render` read `ScrollVersion` so scroll changes trigger layout/render updates without causing "read then write"
-dependency loops (a common pattern for `IScrollable` controls in this codebase).
-
 ### Measure
 
 Measure:

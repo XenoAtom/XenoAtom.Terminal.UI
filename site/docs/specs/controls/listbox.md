@@ -61,14 +61,6 @@ Build rules per item:
 
 ## Layout & scrolling behavior
 
-### Prepare
-
-`PrepareChildren` snapshots the scroll model version:
-
-- `ScrollVersion = _scroll.Version`
-
-This is a standard pattern in the library: `Arrange`/`Render` can *write* to the scroll model, so they read a separate bindable (`ScrollVersion`) to participate in dependency tracking without violating the “read then write in the same context” rule.
-
 ### Measure
 
 - Ensures item visuals exist.
@@ -86,14 +78,12 @@ This prevents a common “bar causes overflow causes horizontal bar” feedback 
 
 Arrange updates the `ScrollModel` and positions each item visual:
 
-- reads `_ = ScrollVersion` (dependency)
 - sets viewport: `SetViewport(innerWidth, innerHeight)`
 - sets extent:
   - height = item count
   - width = `max(innerWidth, MeasuredContentWidth)` so horizontal scroll can exist if needed
 - ensures the selected item stays visible after selection changes
-- clamps vertical offset to `max(0, extentHeight - viewportHeight)`
-- arranges items at:
+- reads the offsets, which the scroll model keeps within the extent, and arranges items at:
   - `x = innerLeft + 2 - Scroll.OffsetX` (marker column + spacing)
   - `y = innerTop + (itemIndex - Scroll.OffsetY)`
   - `width = extentWidth - 2`
@@ -103,7 +93,6 @@ Arrange updates the `ScrollModel` and positions each item visual:
 
 `RenderOverride` paints the list background and selection chrome (items render themselves):
 
-- reads `_ = ScrollVersion` (dependency)
 - fills the background row area with the per-item style so child visuals inheriting `Style.None` get a consistent foreground/background
 - draws a marker glyph (`ListBoxStyle.MarkerGlyph`) in the marker column for the selected row
 

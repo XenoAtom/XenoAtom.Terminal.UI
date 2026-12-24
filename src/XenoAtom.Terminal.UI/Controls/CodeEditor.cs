@@ -979,13 +979,6 @@ public sealed partial class CodeEditor : TextEditorBase, ITextEditorLineExtraRow
         };
 
     /// <inheritdoc />
-    protected override void PrepareChildren()
-    {
-        _ = Scroll.Version;
-        base.PrepareChildren();
-    }
-
-    /// <inheritdoc />
     protected override SizeHints MeasureCore(in LayoutConstraints constraints)
     {
         var width = Math.Max(0, Math.Min(constraints.MaxWidth, 40));
@@ -1439,26 +1432,12 @@ public sealed partial class CodeEditor : TextEditorBase, ITextEditorLineExtraRow
 
     private void UpdateEditorLayoutPreservingScrollOffset(Rectangle editorRect, bool preserveScrollOffset)
     {
-        var previousOffsetX = Scroll.OffsetX;
-        var previousOffsetY = Scroll.OffsetY;
-
+        var previous = Scroll.Peek();
         UpdateEditorLayout(editorRect);
-        if (!preserveScrollOffset)
+        if (preserveScrollOffset)
         {
-            return;
+            Scroll.SetOffset(previous.OffsetX, previous.OffsetY);
         }
-
-        var maxOffsetX = Math.Max(0, Scroll.ExtentWidth - Scroll.ViewportWidth);
-        var maxOffsetY = Math.Max(0, Scroll.ExtentHeight - Scroll.ViewportHeight);
-        var targetOffsetX = Math.Clamp(previousOffsetX, 0, maxOffsetX);
-        var targetOffsetY = Math.Clamp(previousOffsetY, 0, maxOffsetY);
-        if (targetOffsetX == Scroll.OffsetX && targetOffsetY == Scroll.OffsetY)
-        {
-            return;
-        }
-
-        Scroll.SetOffset(targetOffsetX, targetOffsetY);
-        RefreshVisibleRows();
     }
 
     private void BuildVisibleLines(Rectangle sourceRect, bool includeScrollOffset)
@@ -1467,9 +1446,9 @@ public sealed partial class CodeEditor : TextEditorBase, ITextEditorLineExtraRow
         _visibleLines.Clear();
         var rows = VisibleRows;
         var viewportHeight = Math.Max(1, sourceRect.Height);
-        if (includeScrollOffset && Scroll.ViewportHeight > 0)
+        if (includeScrollOffset && Scroll.Peek().ViewportHeight > 0)
         {
-            viewportHeight = Scroll.ViewportHeight;
+            viewportHeight = Scroll.Peek().ViewportHeight;
         }
 
         for (var i = 0; i < rows.Count; i++)
@@ -1733,7 +1712,6 @@ public sealed partial class CodeEditor : TextEditorBase, ITextEditorLineExtraRow
 
     private void EnsureHighlightRuns(Theme theme)
     {
-        _ = Scroll.Version;
         var snapshot = TextDocument.CurrentSnapshot;
         var version = snapshot.Version;
         var highlighter = (CodeEditorLineHighlighter?)Highlighter;

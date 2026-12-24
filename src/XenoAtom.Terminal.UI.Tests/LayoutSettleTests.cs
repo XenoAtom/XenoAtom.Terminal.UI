@@ -5,9 +5,11 @@
 using System.Text;
 using XenoAtom.Terminal.UI.Collections;
 using XenoAtom.Terminal.UI.Controls;
+using XenoAtom.Terminal.UI.DataGrid;
 using XenoAtom.Terminal.UI.Geometry;
 using XenoAtom.Terminal.UI.Layout;
 using XenoAtom.Terminal.UI.Rendering;
+using XenoAtom.Terminal.UI.Scrolling;
 
 namespace XenoAtom.Terminal.UI.Tests;
 
@@ -506,6 +508,186 @@ public sealed class LayoutSettleTests
             app.Settle();
             Assert.StartsWith($"row {offset:000}", app.Row(1));
         }
+    }
+
+    public static IEnumerable<object[]> ScrollableControls()
+    {
+        const int Count = 50;
+        string[] rows = Enumerable.Range(0, Count).Select(static i => $"row {i:000}").ToArray();
+        yield return Row("ListBox", () => new ListBox<string>(rows));
+        yield return Row("OptionList", () => new OptionList<string>(rows));
+        yield return Row("RadioButtonList", () => new RadioButtonList<string>(rows));
+        yield return Row("SelectionList", () => new SelectionList<string>(rows));
+        yield return Row("TreeView", () => new TreeView(rows.Select(static text => new TreeNode(new TextBlock(text)))));
+        yield return Row("DataGrid", () => new DataGridControl { Document = CreateDocument(Count) });
+        yield return Row("TextArea", () => new TextArea(string.Join('\n', rows)));
+        yield return Row("CodeEditor", () => new CodeEditor(string.Join('\n', rows)));
+
+        static object[] Row(string name, Func<Visual> create) => [name, create];
+    }
+
+    [TestMethod]
+    [DynamicData(nameof(ScrollableControls))]
+    public void ScrollStep_IsShownInOnePass_WithoutMeasuring(string name, Func<Visual> create)
+    {
+        var content = create();
+        var scroll = ((IScrollable)content).Scroll;
+        var viewer = new ScrollViewer(content);
+        using var app = new LayoutTestApp(new VStack(new TextBlock(() => $"{scroll.OffsetY}"), viewer), 30, 12);
+        app.App.IsFrameDiagnosticsEnabled = true;
+        app.Tick();
+
+        for (var offset = 1; offset <= 12; offset += 5)
+        {
+            var before = app.Screen;
+            scroll.SetOffset(0, offset);
+            Assert.IsTrue(app.Tick(), name);
+            var measures = app.App.DebugOverlayMetrics!.Measure.Calls;
+            Assert.IsFalse(app.Tick(), name);
+            Assert.AreEqual(1, app.App.LastLayoutPassCount, name);
+            Assert.AreEqual(offset, scroll.OffsetY, name);
+            Assert.AreEqual(offset, viewer.VerticalOffset, name);
+            Assert.AreEqual($"{offset}", app.Row(0), name);
+            Assert.AreNotEqual(before, app.Screen, name);
+
+            // Only the label, whose text has changed, and its parents.
+            Assert.IsLessThanOrEqualTo(6, measures, name);
+        }
+    }
+
+    [TestMethod]
+    public void OffsetBeyondTheEnd_IsBroughtIntoRangeInOnePass()
+    {
+        var viewer = new ScrollViewer(new VStack(Enumerable.Range(0, 50).Select(static i => (Visual)new TextBlock($"row {i:000}")).ToArray()));
+        using var app = new LayoutTestApp(viewer, 30, 8);
+
+        viewer.VerticalOffset = int.MaxValue;
+
+        Assert.AreEqual(1, app.Settle());
+        Assert.AreEqual(1, app.App.LastLayoutPassCount);
+        Assert.AreEqual(42, viewer.VerticalOffset);
+        Assert.StartsWith("row 049", app.Row(7));
+    }
+
+    [TestMethod]
+    public void OffsetBeyondTheEnd_OfAScrollableContent_IsBroughtIntoRange()
+    {
+        var list = new ListBox<string>(Enumerable.Range(0, 50).Select(static i => $"row {i:000}"));
+        var viewer = new ScrollViewer(list);
+        using var app = new LayoutTestApp(viewer, 30, 8);
+        list.Scroll.SetOffset(0, 42);
+        app.Settle();
+
+        // The scroll model is at its end already, so only the offset of the viewer has to change back.
+        viewer.VerticalOffset = 1000;
+        app.Settle();
+
+        Assert.AreEqual(42, viewer.VerticalOffset);
+        Assert.AreEqual(42, list.Scroll.OffsetY);
+    }
+
+    [TestMethod]
+    public void LogLineAppendedAtTheTail_IsShownInOnePass()
+    {
+        var log = new LogControl();
+        for (var i = 0; i < 50; i++)
+        {
+            log.AppendLine($"line {i:000}");
+        }
+
+        using var app = new LayoutTestApp(log, 30, 8);
+
+        log.AppendLine("appended");
+
+        Assert.AreEqual(1, app.Settle());
+        Assert.AreEqual(1, app.App.LastLayoutPassCount);
+        Assert.Contains("appended", app.Screen);
+    }
+
+    [TestMethod]
+    public void SelectionWrittenByAnUpdate_DoesNotMakeTheUpdateDependOnTheScroll()
+    {
+        var selected = new State<int>(0);
+        var runs = 0;
+        var list = new ListBox<string>(Enumerable.Range(0, 50).Select(static i => $"row {i:000}"));
+        list.Update(l =>
+        {
+            runs++;
+            l.SelectedIndex = selected.Value;
+        });
+        using var app = new LayoutTestApp(new ScrollViewer(list), 30, 8);
+        selected.Value = 20;
+        app.Settle();
+        Assert.IsGreaterThan(0, list.Scroll.OffsetY);
+        var before = runs;
+
+        list.Scroll.ScrollBy(0, 5);
+        app.Settle();
+
+        Assert.AreEqual(before, runs);
+        Assert.AreEqual(20, list.SelectedIndex);
+    }
+
+    [TestMethod]
+    [DataRow("editor")]
+    [DataRow("log")]
+    [DataRow("flow")]
+    [DataRow("flow item")]
+    public void ContentChangedByAnUpdate_DoesNotMakeTheUpdateDependOnTheScroll(string control)
+    {
+        var count = new State<int>(50);
+        var runs = 0;
+        var editor = new TextArea();
+        var log = new LogControl { MaxCapacity = 50, FollowTail = false };
+        var flow = new DocumentFlow { MaxCapacity = 50, FollowTail = false };
+        (Visual Content, Action<int> Change, Action<int> Scroll) tested = control switch
+        {
+            "editor" => (editor, n => editor.Text = string.Join('\n', Enumerable.Range(0, n)), offset => editor.Scroll.SetOffset(0, offset)),
+            "log" => (log, n => log.AppendLine($"line {n}"), ScrollTo(log)),
+            "flow" => (flow, AddItem, ScrollTo(flow)),
+            _ => (flow, n => { AddItem(n); flow.ScrollToItem(n % 40); }, ScrollTo(flow)),
+        };
+        var (content, change, scroll) = tested;
+        for (var i = 0; i < 50; i++)
+        {
+            log.AppendLine($"line {i}");
+            AddItem(i);
+        }
+
+        content.Update(_ =>
+        {
+            runs++;
+            change(count.Value);
+        });
+        using var app = new LayoutTestApp(content, 30, 8);
+        scroll(20);
+        app.Settle();
+        var beforeChange = runs;
+
+        count.Value++;
+        app.Settle();
+        Assert.AreEqual(beforeChange + 1, runs);
+
+        scroll(10);
+        app.Settle();
+        Assert.AreEqual(beforeChange + 1, runs);
+
+        void AddItem(int n) => flow.Items.Add(new DocumentFlowItem { Content = new FlowDocument().AddParagraph($"item {n}") });
+
+        static Action<int> ScrollTo(Visual visual)
+            => offset => visual.EnumerateVisualsDepthFirst().OfType<ScrollViewer>().First().VerticalOffset = offset;
+    }
+
+    private static DataGridListDocument<State<string>> CreateDocument(int count)
+    {
+        var document = new DataGridListDocument<State<string>>();
+        document.AddColumn(new DataGridColumnInfo<string>("value", "Value", false, State<string>.Accessor.Value));
+        for (var i = 0; i < count; i++)
+        {
+            document.AddRow(new State<string>($"row {i:000}"));
+        }
+
+        return document;
     }
 
     [TestMethod]

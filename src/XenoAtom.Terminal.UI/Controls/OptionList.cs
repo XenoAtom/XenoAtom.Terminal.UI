@@ -125,9 +125,6 @@ public sealed partial class OptionList<T> : Visual, IScrollable
     public partial Delegator<Func<T, string?>> ItemSearchText { get; set; }
 
     [Bindable]
-    private partial int ScrollVersion { get; set; }
-
-    [Bindable]
     private partial int MeasuredContentWidth { get; set; }
 
     [Bindable]
@@ -149,7 +146,7 @@ public sealed partial class OptionList<T> : Visual, IScrollable
 
             // If we already have a viewport (i.e. the control was arranged at least once), update the scroll model
             // immediately so parents like ScrollViewer can update scroll bars during the same frame.
-            if (_scroll.ViewportHeight > 0)
+            if (_scroll.Peek().ViewportHeight > 0)
             {
                 EnsureSelectedVisible(value);
                 _ensureSelectedVisible = false;
@@ -168,8 +165,6 @@ public sealed partial class OptionList<T> : Visual, IScrollable
     /// <inheritdoc/>
     protected override void PrepareChildren()
     {
-        ScrollVersion = _scroll.Version;
-
         // HoveredIndex is tracked from pointer move events. When the pointer leaves the control, we may not receive
         // further move events, so reset the hover state based on the framework-managed IsHovered flag.
         if (!IsHovered)
@@ -220,7 +215,6 @@ public sealed partial class OptionList<T> : Visual, IScrollable
     /// <inheritdoc/>
     protected override void ArrangeCore(in Rectangle finalRect)
     {
-        _ = ScrollVersion;
         EnsureItemVisuals();
 
         var rect = finalRect;
@@ -259,24 +253,9 @@ public sealed partial class OptionList<T> : Visual, IScrollable
             _ensureSelectedVisible = false;
         }
 
-        var maxOffsetY = Math.Max(0, _scroll.ExtentHeight - _scroll.ViewportHeight);
-        var maxOffsetX = Math.Max(0, _scroll.ExtentWidth - _scroll.ViewportWidth);
-        if (_scroll.OffsetX > maxOffsetX)
-        {
-            _scroll.SetOffset(maxOffsetX, _scroll.OffsetY);
-        }
-
-        if (_scroll.OffsetY > maxOffsetY)
-        {
-            _scroll.SetOffset(_scroll.OffsetX, maxOffsetY);
-        }
-
         // Keep the scroll position aligned to full item rows.
-        var alignedOffsetY = (_scroll.OffsetY / itemHeight) * itemHeight;
-        if (alignedOffsetY != _scroll.OffsetY)
-        {
-            _scroll.SetOffset(_scroll.OffsetX, alignedOffsetY);
-        }
+        var (currentOffsetX, currentOffsetY, _, _, _, _) = _scroll.Peek();
+        _scroll.SetOffset(currentOffsetX, currentOffsetY / itemHeight * itemHeight);
 
         var scrollOffset = itemHeight == 0 ? 0 : (_scroll.OffsetY / itemHeight);
         var offsetX = UseHorizontalScrollExtent ? _scroll.OffsetX : 0;
@@ -293,7 +272,6 @@ public sealed partial class OptionList<T> : Visual, IScrollable
     /// <inheritdoc/>
     protected override void RenderOverride(CellBuffer buffer)
     {
-        _ = ScrollVersion;
         var rect = Bounds;
         if (rect.Width <= 0 || rect.Height <= 0)
         {
@@ -572,9 +550,10 @@ public sealed partial class OptionList<T> : Visual, IScrollable
         }
 
         var itemHeight = Math.Max(1, MeasuredItemHeight);
-        var viewportItems = Math.Max(1, _scroll.ViewportHeight / itemHeight);
+        var scroll = _scroll.Peek();
+        var viewportItems = Math.Max(1, scroll.ViewportHeight / itemHeight);
 
-        var offsetItems = itemHeight == 0 ? 0 : (_scroll.OffsetY / itemHeight);
+        var offsetItems = scroll.OffsetY / itemHeight;
         var targetOffsetItems = offsetItems;
 
         if (selectedIndex < offsetItems)
@@ -589,11 +568,7 @@ public sealed partial class OptionList<T> : Visual, IScrollable
         var maxOffsetItems = Math.Max(0, count - viewportItems);
         targetOffsetItems = Math.Clamp(targetOffsetItems, 0, maxOffsetItems);
 
-        var newOffsetY = targetOffsetItems * itemHeight;
-        if (newOffsetY != _scroll.OffsetY)
-        {
-            _scroll.SetOffset(_scroll.OffsetX, newOffsetY);
-        }
+        _scroll.SetOffset(scroll.OffsetX, targetOffsetItems * itemHeight);
     }
 
     private void EnsureItemVisuals()
