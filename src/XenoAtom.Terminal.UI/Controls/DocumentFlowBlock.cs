@@ -10,8 +10,12 @@ namespace XenoAtom.Terminal.UI.Controls;
 public abstract class DocumentFlowBlock
 {
     /// <summary>
-    /// Gets a monotonically increasing version for this block.
+    /// Gets a monotonically increasing version for this block. Increment this value when <see cref="TryUpdate"/> would change a visual.
     /// </summary>
+    /// <remarks>
+    /// The flow reads the version when it is laid out. Return the value of a bindable property, such as a <see cref="State{T}"/>, so that
+    /// a new version is a reason to lay it out. A change of the visual itself, such as its text, needs no new version.
+    /// </remarks>
     public virtual int Version => 0;
 
     /// <summary>

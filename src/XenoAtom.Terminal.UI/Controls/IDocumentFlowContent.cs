@@ -12,6 +12,10 @@ public interface IDocumentFlowContent
     /// <summary>
     /// Gets a monotonically increasing version. Increment this value when block structure or block data changes.
     /// </summary>
+    /// <remarks>
+    /// The flow reads the version when it is laid out. Return the value of a bindable property, such as a <see cref="State{T}"/>, so that
+    /// a new version is a reason to lay it out.
+    /// </remarks>
     int Version { get; }
 
     /// <summary>

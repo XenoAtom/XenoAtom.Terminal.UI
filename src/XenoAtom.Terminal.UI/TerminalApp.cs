@@ -2185,6 +2185,41 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
     }
 
     /// <summary>
+    /// Gets a value indicating whether a change that the app has yet to handle makes the size of a visual out of date, because the visual
+    /// or what it contains has read the old value.
+    /// </summary>
+    internal bool HasPendingSizeChange(Visual visual)
+    {
+        foreach (var (binding, stamp) in _pendingBindingWrites)
+        {
+            if (IsMissed(_dynamicUpdateIndex, DependencyKind.DynamicUpdate, binding, stamp)
+                || IsMissed(_prepareChildrenIndex, DependencyKind.PrepareChildren, binding, stamp)
+                || IsMissed(_measureIndex, DependencyKind.Measure, binding, stamp))
+            {
+                return true;
+            }
+        }
+
+        return visual.IsMeasureDirty;
+
+        bool IsMissed(BindingDependencyIndex<Visual> index, DependencyKind kind, Binding binding, long stamp)
+        {
+            if (index.TryGetReaders(binding, out var readers))
+            {
+                foreach (var reader in readers)
+                {
+                    if (reader.HasMissedWrite(kind, binding, stamp) && reader.IsInside(visual))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+    }
+
+    /// <summary>
     /// Gets a value indicating whether a visual still depends on an element after the element has left the tree.
     /// </summary>
     private static bool IsReadFromOutside(ITrackedElement element, ITrackedElement reader, DependencyKind kind)
@@ -4508,6 +4543,39 @@ internal sealed class BindingDependencyIndex<TReader> where TReader : class
             RemoveReader(binding, reader);
         }
     }
+
+    /// <summary>
+    /// Adds to what a reader depends on.
+    /// </summary>
+    /// <returns>Everything that it depends on now.</returns>
+    public IReadOnlyCollection<Binding> AddReads(TReader reader, IReadOnlyCollection<Binding> reads)
+    {
+        if (!_readerToBindings.TryGetValue(reader, out var all))
+        {
+            all = new HashSet<Binding>(BindingReferenceComparer.Instance);
+            _readerToBindings.Add(reader, all);
+        }
+
+        foreach (var binding in reads)
+        {
+            if (all.Add(binding))
+            {
+                AddReader(binding, reader);
+            }
+        }
+
+        return all;
+    }
+
+    /// <summary>
+    /// Gets everything that has read a value.
+    /// </summary>
+    public IReadOnlyCollection<TReader> Readers => _readerToBindings.Keys;
+
+    /// <summary>
+    /// Gets every value that a reader depends on.
+    /// </summary>
+    public IReadOnlyCollection<Binding> Bindings => _bindingToReaders.Keys;
 
     public bool TryGetReaders(Binding binding, out HashSet<TReader> readers)
         => _bindingToReaders.TryGetValue(binding, out readers!);

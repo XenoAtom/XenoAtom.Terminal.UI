@@ -101,7 +101,6 @@ public sealed class ScrollViewerLayoutTests
         {
             HorizontalAlignment = Align.Stretch,
             VerticalAlignment = Align.Stretch,
-            AvoidSelfInducedContentScrollBars = true,
         };
 
         scroll.Measure(new Size(20, 2));
@@ -114,16 +113,14 @@ public sealed class ScrollViewerLayoutTests
         scroll.Arrange(new Rectangle(0, 0, 20, 3));
 
         Assert.IsFalse(verticalBar.IsVisible, "A vertical bar should not stay visible only because the bar narrows wrapping content.");
+        Assert.AreEqual(2, content.ArrangeCount, "The bar is decided before the content is arranged.");
     }
 
     [TestMethod]
     public void ScrollViewer_ContentViewport_Excludes_Visible_VerticalBar_When_Avoiding_SelfInduced_Bars()
     {
         var content = new ScrollableWrapVisual(totalCells: 60);
-        var scroll = new ScrollViewer(content)
-        {
-            AvoidSelfInducedContentScrollBars = true,
-        };
+        var scroll = new ScrollViewer(content);
 
         scroll.Measure(new Size(20, 2));
         scroll.Arrange(new Rectangle(0, 0, 20, 2));
@@ -142,7 +139,6 @@ public sealed class ScrollViewerLayoutTests
         {
             HorizontalScrollEnabled = false,
             VerticalScrollBarVisibility = ScrollBarVisibility.Always,
-            AvoidSelfInducedContentScrollBars = true,
         };
 
         scroll.Measure(new Size(20, 2));
@@ -153,6 +149,7 @@ public sealed class ScrollViewerLayoutTests
         Assert.AreEqual(19, scroll.ViewportWidth);
         Assert.AreEqual(19, content.Bounds.Width);
         Assert.AreEqual(1, content.ArrangeCount, "Fixed scroll bar visibility should not require a convergence pass.");
+        CollectionAssert.AreEqual(new[] { 19 }, content.RequestedWidths.Distinct().ToArray(), "No other width than the final one matters.");
     }
 
     [TestMethod]
@@ -281,7 +278,7 @@ public sealed class ScrollViewerLayoutTests
         }
     }
 
-    private sealed class ScrollableWrapVisual : Visual, IScrollable
+    private sealed class ScrollableWrapVisual : Visual, IReflowingScrollable
     {
         private readonly int _totalCells;
 
@@ -297,16 +294,23 @@ public sealed class ScrollViewerLayoutTests
 
         public int ArrangeCount { get; private set; }
 
+        public List<int> RequestedWidths { get; } = [];
+
         protected override SizeHints MeasureCore(in LayoutConstraints constraints)
             => SizeHints.Fixed(new Size(1, 1));
 
         protected override void ArrangeCore(in Rectangle finalRect)
         {
             ArrangeCount++;
-            var width = Math.Max(1, finalRect.Width);
-            var lines = Math.Max(1, (_totalCells + width - 1) / width);
             Scroll.SetViewport(finalRect.Width, finalRect.Height);
-            Scroll.SetExtent(finalRect.Width, lines);
+            Scroll.SetExtent(finalRect.Width, GetExtentHeight(finalRect.Width));
+        }
+
+        public int GetExtentHeight(int viewportWidth)
+        {
+            RequestedWidths.Add(viewportWidth);
+            var width = Math.Max(1, viewportWidth);
+            return Math.Max(1, (_totalCells + width - 1) / width);
         }
     }
 

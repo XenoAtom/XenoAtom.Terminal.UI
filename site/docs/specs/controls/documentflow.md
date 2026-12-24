@@ -311,11 +311,8 @@ public abstract class DocumentFlowBlock
 }
 ```
 
-`DocumentFlow` maintains per-block cached layout results keyed by:
-
-- viewport width,
-- block identity (document index + block index),
-- and the block’s `Version` (when non-zero).
+`DocumentFlow` keeps the height of each block for each width, until the block changes (see
+[Updates and invalidation](#updates-and-invalidation)).
 
 > [!NOTE]
 > This contract deliberately avoids a fixed `DocumentFlowBlockKind` enum. `DocumentFlow` can special-case known visual
@@ -489,23 +486,27 @@ Non-goal note:
 
 ### Cached measurements
 
-For a given viewport width, `DocumentFlow` maintains:
+For each of the last four widths, `DocumentFlow` maintains:
 
-- per-document measured height (in rows),
-- per-document prefix sums (document start row offsets),
-- per-document per-block heights and prefix sums (block start row offsets within the document).
+- the height of each block (in rows),
+- the start row of each block within its document, and the height of the document,
+- the start row of each document.
 
-Append-only enables incremental updates:
+It needs several widths in every frame: the scroll viewer asks for the height with and without the width of its scroll bar, and
+measures the content without a limit when it scrolls horizontally. A parent can measure the flow with one more width.
 
-- append a document → layout its blocks once → append heights to prefix sums.
+Heights belong to the document and the block, not to their indexes. An update therefore costs:
 
-On viewport width changes:
+- one measure for each new or changed block and each width,
+- additions for the documents that have changed and for the start rows of all documents. Nothing is measured for these.
 
-- keep the layouts of the last three widths, as long as the content does not change. The scroll viewer arranges its content
-  with and without the width of its scroll bar in every frame, and a parent can measure the flow with one more width.
-- compute the heights/prefix sums for any other width (e.g. terminal resize).
-  This is an O(N) operation, but resizes are rare; correctness and scroll stability are more important than incremental
-  width-change updates in v1.
+A new width, for example after a terminal resize, measures every block.
+
+### Scroll bar of reflowing content
+
+Text can need the scroll bar only because the bar makes it narrower. The scroll viewer must not try this out by arranging the
+content: an arrange without the bar would limit the scroll offset to the smaller height. The content implements the internal
+`IReflowingScrollable` instead, and the scroll viewer shows the bar when the height without it does not fit.
 
 ### Mapping offsets to visible items
 
@@ -538,19 +539,27 @@ produce:
 
 ## Updates and invalidation
 
-While the optimized path is append-only and mostly static, the design should accommodate occasional updates:
+`DocumentFlow` measures again only what has changed. It has to notice every change, also of a block above or below the view:
 
-- `IDocumentFlowContent.Version` enables re-layout of only the affected document when its blocks change.
-- `DocumentFlowBlock.Version` enables re-measurement of only the affected blocks when their content changes.
-- **Dynamic visuals** are supported:
-  - blocks can host visuals that update via bindings (e.g. the last “streaming” block containing a spinner),
-  - `DocumentFlow` should not recreate those visuals; it should only update cached heights when the measured height
-    actually changes.
-- Collapsing/expanding sections is treated as a normal content update:
-  - toggling increments content version and changes `BlockCount` / `GetBlock` results,
-  - `DocumentFlow` recomputes prefix sums for that document.
-- When a document’s height changes while the user is not in follow-tail mode, the control SHOULD preserve the viewport
-  stable (similar to `LogControl` trimming logic).
+- **Items and blocks**: each layout compares the items and the blocks of their contents with those of the last one, by
+  reference. `FlowDocument` announces added blocks. Collapsing or expanding a section is such an update: `BlockCount` and
+  `GetBlock` return other blocks.
+- **Versions**: `DocumentFlowBlock.Version` stands for the data of a block, `IDocumentFlowContent.Version` for the blocks of a
+  content. Both are read during each layout. They only cause one when a bindable property holds them.
+- **Visuals in the view** are a part of the tree. The app measures them again when a value changes that they have read.
+- **Visuals out of the view** are not in the tree, and the app ignores their changes. The content visual watches what each hidden
+  block has read when its height was measured, whether that was in the tree or outside of it (`DetachedSizeWatcher<TKey>`). A
+  change of one of these values makes the height unknown and causes a layout.
+  - A visual outside the tree does not know which of its phases are out of date. It runs all of them when it is measured.
+  - It is measured with the styles that it would have in the flow. A style that changes on the flow, above it, or on the visual
+    itself is a change like any other.
+  - Blocks with the same `ReuseKey` are measured with the same visual. A block does not depend on the visual any more once
+    another block has taken it over.
+  - The values belong to the thread of the app while a hidden block depends on them, as for a visual in the tree.
+- `DocumentFlow` does not recreate the visual of a block that changes.
+
+When something changes above the view, the view scrolls along: the first block in it that still exists stays in the same row. It
+does not at the start of the content, while the tail is followed, or after a request to scroll elsewhere.
 
 This keeps streaming scenarios feasible (e.g. a message being updated while it is still “in flight”), and optimizes for
 the common case where only the tail block changes frequently.
@@ -595,7 +604,8 @@ Suggested components:
 - `DocumentFlow` control: `src/XenoAtom.Terminal.UI/Controls/DocumentFlow.cs`
 - Internal content visual: `DocumentFlowContentVisual` (private nested type)
 - Styling record: `DocumentFlowStyle` (if needed; keep v1 minimal)
-- Tests: `src/XenoAtom.Terminal.UI.Tests/DocumentFlowTests.cs`
+- Hidden blocks: `src/XenoAtom.Terminal.UI/DetachedSizeWatcher.cs`
+- Tests: `src/XenoAtom.Terminal.UI.Tests/DocumentFlowTests.cs` and `DocumentFlowChangeTests.cs`
 - Demo: `samples/ControlsDemo/Demos/DocumentFlowDemo.cs` (added when implemented)
 
 ---
@@ -615,6 +625,10 @@ Tests should focus on determinism and virtualization behavior:
   - left/right aligned bubbles are arranged within the viewport width and do not overlap.
 - **Width change**:
   - resizing triggers relayout and correct extent changes.
+- **Changes**:
+  - every kind of change is noticed above, below and in the view, and the view keeps its first row,
+  - only new and changed blocks are measured,
+  - random changes give the same screen as a new flow with the same content.
 - **Capacity trimming** (if included in v1):
   - removing old documents preserves viewport stability when not pinned.
 

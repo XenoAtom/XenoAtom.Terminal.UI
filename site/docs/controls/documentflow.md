@@ -60,6 +60,61 @@ var document = new FlowDocument()
     .Add(log);
 ```
 
+## Changing content
+
+A flow only measures what has changed, also when it holds many items. It notices these changes by itself, wherever the block is,
+in the view or out of it:
+
+- items that are added, replaced, moved or removed,
+- blocks that are added to a `FlowDocument`,
+- anything that changes the height of a hosted visual: its properties, its children, its styles, or a `State<T>` that it reads.
+
+```csharp
+var status = new State<string>("Running...");
+flow.Items.Add(new DocumentFlowItem
+{
+    Content = new FlowDocument().Add(new TextBlock(() => status.Value) { Wrap = true }),
+});
+
+// Later, also when the item has scrolled out of the view:
+status.Value = "Done. " + report;
+```
+
+The view keeps showing the same rows when something above it changes, unless it is at the start or follows the tail.
+
+A block or a content of your own announces its changes with `Version`. Let a `State<int>` hold the number: a plain number is only
+noticed the next time the flow is laid out.
+
+```csharp
+public sealed class MessageBlock : DocumentFlowBlock
+{
+    private readonly State<int> _version = new(0);
+    private string _text = "";
+
+    public string Text
+    {
+        get => _text;
+        set
+        {
+            _text = value;
+            _version.Value++;
+        }
+    }
+
+    public override int Version => _version.Value;
+
+    public override Visual CreateVisual() => new TextBlock(_text) { Wrap = true };
+
+    public override bool TryUpdate(Visual visual)
+    {
+        ((TextBlock)visual).Text = _text;
+        return true;
+    }
+}
+```
+
+Change documents, and the visuals they host, on the UI thread once a flow shows them.
+
 ## Follow-tail
 
 `DocumentFlow` follows the tail by default for append-heavy feeds. When pinned, it also stays at the tail if visible tail content grows, such as a streamed `MarkdownControl` hosted inside a flow item.

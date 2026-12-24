@@ -62,6 +62,9 @@ public sealed class BindingManager
     private Queue<Action>? _deferredActions;
     private bool _isFlushingDeferredActions;
 
+    // Set while a control measures visuals that are not in the tree of an app.
+    private HashSet<Binding>? _detachedReads;
+
     private long _clock;
 
     private static int _lastRun;
@@ -342,6 +345,18 @@ public sealed class BindingManager
         return false;
     }
 
+    /// <summary>
+    /// Sets where to add what visuals read that are not in the tree of an app. No app depends on them: whoever runs them has to know.
+    /// </summary>
+    /// <param name="reads">The set to add to, or <see langword="null"/> for none.</param>
+    /// <returns>The previous one, to set again at the end.</returns>
+    internal HashSet<Binding>? CollectDetachedReads(HashSet<Binding>? reads)
+    {
+        var previous = _detachedReads;
+        _detachedReads = reads;
+        return previous;
+    }
+
     private TrackingContext NewTrackingContext()
     {
         if (_freeList is null)
@@ -360,6 +375,11 @@ public sealed class BindingManager
         {
             return;
         }
+        if (_detachedReads is not null && context.Visual is { App: null })
+        {
+            _detachedReads.UnionWith(context.Reads);
+        }
+
         var previous = context.Next;
         context.Reset();
         context.Next = _freeList;

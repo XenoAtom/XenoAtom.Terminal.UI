@@ -38,8 +38,6 @@ public sealed partial class ScrollViewer : Visual
     private int _oldHorizontalOffsetForEvent;
     private int _oldVerticalOffsetForEvent;
 
-    internal bool AvoidSelfInducedContentScrollBars { get; set; }
-
     /// <summary>
     /// Gets the width of the scroll viewer viewport (the visible content area excluding scroll bars).
     /// </summary>
@@ -405,18 +403,11 @@ public sealed partial class ScrollViewer : Visual
             // (it depends on padding/borders and any internal chrome). ScrollViewer must not call
             // ScrollModel.SetViewport(), otherwise it will fight with the content and cause oscillations
             // that can pin the caret and prevent scrolling.
-            if (AvoidSelfInducedContentScrollBars)
+            var reflowingContent = Content as IReflowingScrollable;
+            if (reflowingContent is not null)
             {
-                // Reflowing content (such as DocumentFlow) should not keep a vertical bar alive only because
-                // the bar reduced width enough to reflow otherwise-fitting content past the viewport height.
-                if (verticalScrollBarVisibility == ScrollBarVisibility.Auto)
-                {
-                    showV = false;
-                }
-                if (horizontalScrollBarVisibility == ScrollBarVisibility.Auto)
-                {
-                    showH = false;
-                }
+                showV = ResolveScrollBarVisibility(verticalScrollEnabled, verticalScrollBarVisibility, NeedsVerticalBar(viewportHeight));
+                showH = ResolveScrollBarVisibility(horizontalScrollEnabled, horizontalScrollBarVisibility, automaticVisibility: false);
             }
 
             for (var pass = 0; pass < 3; pass++)
@@ -435,7 +426,7 @@ public sealed partial class ScrollViewer : Visual
                 var nextShowV = ResolveScrollBarVisibility(
                     verticalScrollEnabled,
                     verticalScrollBarVisibility,
-                    extentHeight > modelViewportHeight);
+                    reflowingContent is null ? extentHeight > modelViewportHeight : NeedsVerticalBar(modelViewportHeight));
                 var nextShowH = ResolveScrollBarVisibility(
                     horizontalScrollEnabled,
                     horizontalScrollBarVisibility,
@@ -448,6 +439,12 @@ public sealed partial class ScrollViewer : Visual
                 showV = nextShowV;
                 showH = nextShowH;
             }
+
+            // Whether the content fits without the bar. The bar itself can make it higher.
+            bool NeedsVerticalBar(int height)
+                => verticalScrollEnabled
+                   && verticalScrollBarVisibility == ScrollBarVisibility.Auto
+                   && reflowingContent.GetExtentHeight(viewportWidth) > height;
 
             _showVerticalBar = showV;
             _showHorizontalBar = showH;

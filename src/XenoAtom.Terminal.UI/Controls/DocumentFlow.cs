@@ -9,6 +9,7 @@ using XenoAtom.Terminal.UI.Layout;
 using XenoAtom.Terminal.UI.Rendering;
 using XenoAtom.Terminal.UI.Scrolling;
 using XenoAtom.Terminal.UI.Styling;
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace XenoAtom.Terminal.UI.Controls;
@@ -39,10 +40,7 @@ public sealed partial class DocumentFlow : Visual, IScrollable
 
         _items = new BindableList<DocumentFlowItem>(this, "DocumentFlow.Items", onAdding: OnItemAdded);
         _content = new DocumentFlowContentVisual(this);
-        _scrollViewer = new ScrollViewer(_content, focusable: false)
-        {
-            AvoidSelfInducedContentScrollBars = true,
-        };
+        _scrollViewer = new ScrollViewer(_content, focusable: false);
         _scrollViewer.OffsetChangedRouted += OnScrollViewerOffsetChanged;
         _content.Scroll.Changed += OnContentScrollChanged;
 
@@ -337,6 +335,8 @@ public sealed partial class DocumentFlow : Visual, IScrollable
         TryApplyPendingScrollRequest();
     }
 
+    private bool HasPendingScrollRequest => _pendingScrollToItemIndex >= 0 || (_pendingFollowTailScroll && FollowTail);
+
     private bool TryApplyPendingScrollRequest()
     {
         if (_applyingPendingScrollRequest)
@@ -344,18 +344,13 @@ public sealed partial class DocumentFlow : Visual, IScrollable
             return false;
         }
 
-        if (_pendingScrollToItemIndex < 0 && (!_pendingFollowTailScroll || !FollowTail))
+        if (!HasPendingScrollRequest)
         {
             return false;
         }
 
         var scroll = Scroll.Peek();
         if (scroll.ViewportWidth <= 0 || scroll.ViewportHeight <= 0)
-        {
-            return false;
-        }
-
-        if (scroll.ExtentHeight != _content.ExtentHeight)
         {
             return false;
         }
@@ -372,7 +367,7 @@ public sealed partial class DocumentFlow : Visual, IScrollable
                     return false;
                 }
 
-                if (!_content.TryGetItemRange(itemIndex, scroll.ViewportWidth, out var itemTop, out _))
+                if (!_content.TryGetItemTop(itemIndex, out var itemTop))
                 {
                     return false;
                 }
@@ -380,11 +375,6 @@ public sealed partial class DocumentFlow : Visual, IScrollable
                 _pendingScrollToItemIndex = -1;
                 Scroll.SetOffset(scroll.OffsetX, itemTop);
                 return true;
-            }
-
-            if (!_pendingFollowTailScroll || !FollowTail)
-            {
-                return false;
             }
 
             _pendingFollowTailScroll = false;
@@ -477,22 +467,13 @@ public sealed partial class DocumentFlow : Visual, IScrollable
             return;
         }
 
-        var removeCount = _items.Count - capacity;
-        var preserveViewport = !FollowTail;
-        var removedHeight = preserveViewport ? _content.GetHeadHeight(removeCount) : 0;
-
-        for (var i = 0; i < removeCount; i++)
+        for (var i = _items.Count - capacity; i > 0; i--)
         {
             _items.RemoveAt(0);
         }
-
-        if (preserveViewport && removedHeight > 0)
-        {
-            Scroll.ScrollBy(0, -removedHeight);
-        }
     }
 
-    private sealed partial class DocumentFlowContentVisual : Visual, IScrollable
+    private sealed class DocumentFlowContentVisual : Visual, IReflowingScrollable
     {
         private static readonly object DefaultReuseKey = new();
 
@@ -501,49 +482,72 @@ public sealed partial class DocumentFlow : Visual, IScrollable
         private const int MaxRecycledVisualsPerKey = 64;
         private const int MaxRecycledVisuals = 256;
 
-        // A scroll viewer arranges its content with and without the width of its scroll bar in every frame. A parent can measure the
-        // flow with one more width.
-        private const int MaxLayouts = 3;
+        // A scroll viewer measures its content without a limit when it scrolls horizontally, and needs the height with and without its
+        // vertical bar. A parent can ask for one more width.
+        private const int MaxWidths = 4;
+
+        // A block can have another height once it is attached than before, for example because of a style, and move those that follow.
+        private const int MaxRealizationAttempts = 5;
 
         private readonly DocumentFlow _owner;
         private readonly ScrollModel _scroll;
         private readonly BindableList<Visual> _activeChildren;
-        private readonly Dictionary<long, ActiveBlockVisual> _activeBlocks;
-        private readonly Dictionary<object, Stack<Visual>> _recyclePool;
-        private readonly List<long> _staleKeys;
-        private readonly List<object> _staleReuseKeys;
-        private readonly HashSet<object> _currentReuseKeys;
+        private readonly Dictionary<object, Stack<Visual>> _recyclePool = new();
+        private readonly Dictionary<object, int> _reuseKeyCounts = new();
+        private readonly List<object> _unusedReuseKeys = [];
+        private int _recycledVisualCount;
+
+        // The items and their blocks as of the last update, with the heights measured since each block has changed.
+        private readonly List<DocumentEntry> _documents = [];
+        private int _itemsVersion = -1;
+        private int _itemSpacing;
+        private Thickness _itemPadding;
+
+        // Differs once a height or the place of a document has changed.
+        private int _version;
+        private int _measuredVersion;
 
         // The last layouts for different widths, the current one first.
-        private readonly List<FlowLayout> _layouts = [new FlowLayout()];
+        private readonly List<FlowLayout> _layouts = [];
+
+        // What is in the view, first to last, and the layout in which it is there. In another layout, the view scrolls to show the first
+        // of it in the same row again.
+        private readonly List<VisibleDocument> _visibleDocuments = [];
+        private readonly List<VisibleBlock> _visibleBlocks = [];
+        private int _viewVersion;
+        private int _viewWidth;
+        private int? _viewOffset;
+
+        // The blocks in the view, which have a visual in the tree. The app tells when one of these changes.
+        private readonly List<BlockEntry> _activeBlocks = [];
+        private readonly List<BlockEntry> _staleBlocks = [];
         private int _arrangeGeneration;
-        private readonly Dictionary<int, int> _extentHeightsByWidth = new();
-        private readonly LayoutTrigger _extentHeightChanged;
-        private int _recycledVisualCount;
+
+        // The other blocks. The watcher tells when one of these changes.
+        private readonly DetachedSizeWatcher<BlockEntry> _hiddenBlocks;
+        private readonly HashSet<BlockEntry> _outdatedBlocks = new(ReferenceEqualityComparer.Instance);
+        private readonly LayoutTrigger _blockHeightsChanged;
+        private readonly Action<BlockEntry> _removeVisual;
+        private BlockEntry? _updatedBlock;
+        private bool _isUpdatingLayout;
+        private bool _areHeightsUnknown;
 
         public DocumentFlowContentVisual(DocumentFlow owner)
         {
             ArgumentNullException.ThrowIfNull(owner);
             _owner = owner;
-            _extentHeightChanged = new LayoutTrigger(this, "ExtentHeight");
+            _blockHeightsChanged = new LayoutTrigger(this, "BlockHeights");
+            _hiddenBlocks = new DetachedSizeWatcher<BlockEntry>(this, OnHiddenBlockOutdated);
+            _removeVisual = RemoveVisual;
             _scroll = new ScrollModel(this);
             _activeChildren = new BindableList<Visual>(
                 this,
                 "DocumentFlow.ActiveChildren",
                 onAdding: AttachCollectionChild,
                 onRemoving: DetachCollectionChild);
-            _activeBlocks = new Dictionary<long, ActiveBlockVisual>();
-            _recyclePool = new Dictionary<object, Stack<Visual>>();
-            _staleKeys = new List<long>();
-            _staleReuseKeys = new List<object>();
-            _currentReuseKeys = new HashSet<object>();
         }
 
         public ScrollModel Scroll => _scroll;
-
-        public int ExtentHeight => CurrentLayout.ExtentHeight;
-
-        private FlowLayout CurrentLayout => _layouts[0];
 
         public DocumentFlowRecyclePoolDiagnostics GetRecyclePoolDiagnostics()
         {
@@ -565,61 +569,64 @@ public sealed partial class DocumentFlow : Visual, IScrollable
 
         protected override Visual GetChild(int index) => _activeChildren[index];
 
-        public int GetHeadHeight(int itemCount)
-        {
-            if (itemCount <= 0 || CurrentLayout.Documents.Count == 0)
-            {
-                return 0;
-            }
-
-            var maxCount = Math.Min(itemCount, CurrentLayout.Documents.Count);
-            var height = 0;
-            for (var i = 0; i < maxCount; i++)
-            {
-                height += CurrentLayout.Documents[i].TotalHeight;
-                if (i + 1 < CurrentLayout.Documents.Count)
-                {
-                    height += Math.Max(0, _owner.ItemSpacing);
-                }
-            }
-
-            return Math.Max(0, height);
-        }
-
-        public bool TryGetItemRange(int itemIndex, int viewportWidth, out int top, out int bottom)
+        /// <summary>
+        /// Gets the first row of an item, once the scroll model covers the current height of the content.
+        /// </summary>
+        public bool TryGetItemTop(int itemIndex, out int top)
         {
             top = 0;
-            bottom = 0;
-
-            if ((uint)itemIndex >= (uint)_owner._items.Count || viewportWidth <= 0)
+            var scroll = _scroll.Peek();
+            if (_isUpdatingLayout || scroll.ViewportWidth <= 0)
             {
                 return false;
             }
 
-            EnsureLayouts(Math.Max(1, viewportWidth));
-            if ((uint)itemIndex >= (uint)CurrentLayout.Documents.Count || itemIndex + 1 >= CurrentLayout.Offsets.Length)
+            var layout = PeekLayout(scroll.ViewportWidth);
+            RaiseIfChanged();
+            if (layout.ExtentHeight != scroll.ExtentHeight || (uint)itemIndex >= (uint)_documents.Count)
             {
                 return false;
             }
 
-            top = CurrentLayout.Offsets[itemIndex];
-            bottom = CurrentLayout.Offsets[itemIndex + 1];
+            // The caller scrolls there, whatever the view has shown before.
+            SetView(layout, offset: null);
+            top = layout.Offsets[itemIndex];
             return true;
+        }
+
+        /// <inheritdoc />
+        public int GetExtentHeight(int viewportWidth)
+        {
+            var layout = PeekLayout(Math.Max(1, viewportWidth));
+            RaiseIfChanged();
+            return layout.ExtentHeight;
+        }
+
+        protected override void OnAttachedToApp(TerminalApp app)
+        {
+            _hiddenBlocks.Start(app);
+            _areHeightsUnknown = true;
+        }
+
+        protected override void OnDetachedFromApp(TerminalApp app) => _hiddenBlocks.Stop();
+
+        internal override void CollectSizeReads(HashSet<Binding> reads)
+        {
+            base.CollectSizeReads(reads);
+            _hiddenBlocks.CollectReads(reads);
         }
 
         protected override SizeHints MeasureCore(in LayoutConstraints constraints)
         {
-            var width = constraints.MaxWidth == LayoutConstants.Infinite ? LayoutConstants.MaxFinite : Math.Max(1, constraints.MaxWidth);
-            var previousExtentHeight = CurrentLayout.ExtentHeight;
-            EnsureLayouts(width);
-            RefreshLayoutsForRealizedVisualSizeChanges();
-            QueueFollowTailScrollIfExtentChanged(previousExtentHeight);
-            _extentHeightChanged.Track();
-            _extentHeightsByWidth[width] = CurrentLayout.ExtentHeight;
+            // Without an app, nothing tells when a block has changed.
+            _areHeightsUnknown |= App is null;
 
-            var desired = constraints.Clamp(new Size(
-                Math.Max(1, width),
-                Math.Max(1, CurrentLayout.ExtentHeight)));
+            var width = constraints.MaxWidth == LayoutConstants.Infinite ? LayoutConstants.MaxFinite : Math.Max(1, constraints.MaxWidth);
+            _blockHeightsChanged.Track();
+            var layout = GetLayout(width);
+            _measuredVersion = _version;
+
+            var desired = constraints.Clamp(new Size(width, Math.Max(1, layout.ExtentHeight)));
 
             return SizeHints.Flex(
                 min: new Size(1, 1),
@@ -637,609 +644,729 @@ public sealed partial class DocumentFlow : Visual, IScrollable
             {
                 _scroll.SetViewport(0, 0);
                 _scroll.SetExtent(0, 0);
-                RecycleAllActiveBlocks();
+                ForgetView();
+                _arrangeGeneration++;
+                DeactivateStaleBlocks();
                 return;
             }
 
-            var width = Math.Max(1, finalRect.Width);
-            var previousExtentHeight = CurrentLayout.ExtentHeight;
-            EnsureLayouts(width);
-            _extentHeightsByWidth.TryAdd(width, CurrentLayout.ExtentHeight);
-            RefreshLayoutsForRealizedVisualSizeChanges();
-            QueueFollowTailScrollIfExtentChanged(previousExtentHeight);
-
-            _scroll.SetViewport(finalRect.Width, finalRect.Height);
-            _scroll.SetExtent(finalRect.Width, CurrentLayout.ExtentHeight);
-            _owner.TryApplyPendingScrollRequest();
-
-            RealizeVisibleBlocks(finalRect);
-
-            // A realized block can have another height than the one measured before it was attached. Heights are compared for
-            // one width only: a scroll viewer arranges its content with and without the width of its scroll bar, and wrapped
-            // text has another height for each.
-            if (!_extentHeightsByWidth.TryGetValue(width, out var measuredHeight) || measuredHeight != CurrentLayout.ExtentHeight)
+            var attempts = 1;
+            while (!TryRealizeView(finalRect, isLastAttempt: attempts == MaxRealizationAttempts) && attempts < MaxRealizationAttempts)
             {
-                _extentHeightsByWidth[width] = CurrentLayout.ExtentHeight;
-                _extentHeightChanged.Raise();
+                attempts++;
             }
+
+            DeactivateStaleBlocks();
+            RaiseIfChanged();
         }
 
         protected override void RenderOverride(CellBuffer buffer)
         {
-            var rect = Bounds;
-            if (rect.Width <= 0 || rect.Height <= 0)
+            var borderGlyphs = GetTheme().Lines;
+            foreach (var document in _visibleDocuments)
             {
-                return;
-            }
-
-            EnsureLayouts(Math.Max(1, rect.Width));
-            if (CurrentLayout.Documents.Count == 0)
-            {
-                return;
-            }
-
-            var viewportTop = _scroll.OffsetY;
-            var viewportBottom = viewportTop + rect.Height;
-            var firstDocument = FindDocumentForRow(viewportTop);
-            var lastDocument = FindDocumentForRow(Math.Max(viewportTop, viewportBottom - 1));
-            if (firstDocument < 0 || lastDocument < firstDocument)
-            {
-                return;
-            }
-
-            var theme = GetTheme();
-            var borderGlyphs = theme.Lines;
-
-            for (var docIndex = firstDocument; docIndex <= lastDocument; docIndex++)
-            {
-                var layout = CurrentLayout.Documents[docIndex];
-                var item = _owner._items[docIndex];
-
-                var docTop = CurrentLayout.Offsets[docIndex];
-                var docY = rect.Y + (docTop - _scroll.OffsetY);
-                var bubbleRect = ResolveBubbleRect(rect, item, layout.BubbleWidth, layout.TotalHeight, docY);
-                if (!buffer.ClipIntersects(bubbleRect))
+                if (!buffer.ClipIntersects(document.Bounds))
                 {
                     continue;
                 }
 
-                if (item.BackgroundStyle is { } backgroundStyle)
+                if (document.Item.BackgroundStyle is { } backgroundStyle)
                 {
-                    FillRect(buffer, bubbleRect, backgroundStyle);
+                    FillRect(buffer, document.Bounds, backgroundStyle);
                 }
 
-                if (item.BorderStyle is { } borderStyle)
+                if (document.Item.BorderStyle is { } borderStyle)
                 {
-                    DrawBorder(buffer, bubbleRect, borderGlyphs, borderStyle);
+                    DrawBorder(buffer, document.Bounds, borderGlyphs, borderStyle);
                 }
             }
         }
 
-        private void EnsureLayouts(int viewportWidth)
+        /// <summary>
+        /// Gets the current layout for a width. Only blocks without a known height for it are measured.
+        /// </summary>
+        private FlowLayout GetLayout(int viewportWidth)
         {
-            viewportWidth = Math.Max(1, viewportWidth);
-            var isContentUnchanged = IsUpToDate(CurrentLayout);
-            if (!isContentUnchanged || CurrentLayout.Width != viewportWidth)
+            _isUpdatingLayout = true;
+            try
             {
-                ChangeCurrentLayout(viewportWidth, isContentUnchanged);
+                UpdateDocuments();
+
+                var layout = _layouts.Find(layout => layout.Width == viewportWidth);
+                if (layout is not null)
+                {
+                    _layouts.Remove(layout);
+                }
+                else if (_layouts.Count == MaxWidths)
+                {
+                    _layouts.RemoveAt(MaxWidths - 1);
+                }
+
+                layout ??= new FlowLayout(viewportWidth);
+                _layouts.Insert(0, layout);
+                if (layout.Version != _version)
+                {
+                    UpdateLayout(layout);
+                }
+
+                return layout;
+            }
+            finally
+            {
+                _isUpdatingLayout = false;
             }
         }
 
-        private void ChangeCurrentLayout(int viewportWidth, bool isContentUnchanged)
+        /// <summary>
+        /// Gets the current layout for a width without a dependency on the documents. MeasureCore depends on them, and the rest runs after it.
+        /// </summary>
+        private FlowLayout PeekLayout(int viewportWidth)
         {
-            if (!isContentUnchanged || _extentHeightsByWidth.Count > 8)
-            {
-                _extentHeightsByWidth.Clear();
-            }
-
-            // A block that is realized can change its document, which is then laid out again for the current width only.
-            var layout = isContentUnchanged ? _layouts.Find(layout => layout.Width == viewportWidth) : null;
-            if (layout is null || !IsUpToDate(layout))
-            {
-                RecycleActiveBlocksNoLongerMatchingItems(_owner._items);
-                layout = BuildLayout(viewportWidth);
-            }
-
-            // The layouts of the previous content are of no use any more, and would keep its blocks alive.
-            _layouts.RemoveAll(other => !isContentUnchanged || other.Width == viewportWidth);
-            if (_layouts.Count == MaxLayouts)
-            {
-                _layouts.RemoveAt(MaxLayouts - 1);
-            }
-
-            _layouts.Insert(0, layout);
+            using var _ = BindingManager.Current.SuppressReadTracking();
+            return GetLayout(viewportWidth);
         }
 
-        private void RefreshLayoutsForRealizedVisualSizeChanges()
+        /// <summary>
+        /// Repeats the layout when the parent has used other heights.
+        /// </summary>
+        private void RaiseIfChanged()
         {
-            var items = _owner._items;
-            var flowLayout = CurrentLayout;
-            if (_activeBlocks.Count == 0 || flowLayout.Documents.Count == 0)
+            if (_version != _measuredVersion)
             {
-                return;
-            }
-
-            HashSet<int>? changedDocumentIndexes = null;
-            var firstChangedDocumentIndex = int.MaxValue;
-
-            foreach (var pair in _activeBlocks)
-            {
-                var documentIndex = (int)(pair.Key >> 32);
-                var blockIndex = (int)(pair.Key & 0xFFFFFFFF);
-
-                if ((uint)documentIndex >= (uint)flowLayout.Documents.Count)
-                {
-                    continue;
-                }
-
-                var layout = flowLayout.Documents[documentIndex];
-                if ((uint)blockIndex >= (uint)layout.Blocks.Length)
-                {
-                    continue;
-                }
-
-                var item = items[documentIndex];
-                var padding = item.Padding ?? flowLayout.DefaultPadding;
-                var innerWidth = Math.Max(1, layout.BubbleWidth - padding.Horizontal);
-                var active = pair.Value;
-                active.Visual.Measure(new LayoutConstraints(0, innerWidth, 0, LayoutConstants.Infinite));
-
-                if (Math.Max(1, active.Visual.DesiredSize.Height) == layout.Blocks[blockIndex].Height)
-                {
-                    continue;
-                }
-
-                changedDocumentIndexes ??= new HashSet<int>();
-                if (changedDocumentIndexes.Add(documentIndex) && documentIndex < firstChangedDocumentIndex)
-                {
-                    firstChangedDocumentIndex = documentIndex;
-                }
-            }
-
-            if (changedDocumentIndexes is null)
-            {
-                return;
-            }
-
-            foreach (var documentIndex in changedDocumentIndexes)
-            {
-                flowLayout.Documents[documentIndex] = BuildDocumentLayout(items[documentIndex], documentIndex, flowLayout.Width, flowLayout.DefaultPadding);
-            }
-
-            flowLayout.UpdateOffsets(firstChangedDocumentIndex);
-        }
-
-        private void QueueFollowTailScrollIfExtentChanged(int previousExtentHeight)
-        {
-            if (CurrentLayout.ExtentHeight != previousExtentHeight)
-            {
-                _owner.QueueDeferredFollowTailScroll();
+                _measuredVersion = _version;
+                _blockHeightsChanged.Raise();
             }
         }
 
-        private bool IsUpToDate(FlowLayout layout)
+        private void UpdateLayout(FlowLayout layout)
         {
-            var items = _owner._items;
-            return layout.ItemsVersion == items.Version &&
-                layout.ItemSpacing == _owner.ItemSpacing &&
-                layout.DefaultPadding == _owner.ItemPadding &&
-                !HasDocumentVersionChanges(items, layout);
-        }
-
-        private bool HasDocumentVersionChanges(BindableList<DocumentFlowItem> items, FlowLayout flowLayout)
-        {
-            if (flowLayout.Documents.Count != items.Count)
+            if (layout.Offsets.Length < _documents.Count)
             {
-                return true;
+                layout.Offsets = new int[Math.Max(_documents.Count, layout.Offsets.Length * 2)];
             }
 
-            for (var index = 0; index < items.Count; index++)
+            var version = _version;
+            var offset = 0;
+            for (var index = 0; index < _documents.Count; index++)
             {
-                var item = items[index];
-                var content = item.Content;
-                if (content is null)
-                {
-                    return true;
-                }
-
-                var layout = flowLayout.Documents[index];
-                var bubbleWidth = ResolveBubbleWidth(item, flowLayout.Width);
-                if (layout.ContentVersion != content.Version || layout.BubbleWidth != bubbleWidth || layout.Blocks.Length != content.BlockCount)
-                {
-                    return true;
-                }
-
-                for (var blockIndex = 0; blockIndex < layout.Blocks.Length; blockIndex++)
-                {
-                    var block = content.GetBlock(blockIndex);
-                    var blockLayout = layout.Blocks[blockIndex];
-                    if (!ReferenceEquals(blockLayout.Block, block) ||
-                        blockLayout.Version != block.Version ||
-                        blockLayout.MarginTop != Math.Max(0, block.MarginTop) ||
-                        blockLayout.MarginBottom != Math.Max(0, block.MarginBottom))
-                    {
-                        return true;
-                    }
-                }
+                offset += index > 0 ? _itemSpacing : 0;
+                layout.Offsets[index] = offset;
+                offset += GetDocumentLayout(_documents[index], layout.Width).TotalHeight;
             }
 
-            return false;
+            layout.DocumentCount = _documents.Count;
+            layout.ExtentHeight = offset;
+            layout.Version = version;
         }
 
-        private FlowLayout BuildLayout(int viewportWidth)
+        private DocumentLayout GetDocumentLayout(DocumentEntry document, int viewportWidth)
         {
-            var items = _owner._items;
-            var layout = new FlowLayout
+            var layout = document.GetOrAddLayout(viewportWidth);
+            if (layout.Version == document.Version)
             {
-                Width = viewportWidth,
-                ItemsVersion = items.Version,
-                ItemSpacing = _owner.ItemSpacing,
-                DefaultPadding = _owner.ItemPadding,
-            };
-
-            if (items.Count == 0)
-            {
-                RecycleAllActiveBlocks();
-                ClearRecyclePool();
                 return layout;
             }
 
-            _currentReuseKeys.Clear();
-            for (var docIndex = 0; docIndex < items.Count; docIndex++)
+            var padding = document.Item.Padding ?? _itemPadding;
+            var bubbleWidth = ResolveBubbleWidth(document.Item, viewportWidth);
+            var innerWidth = Math.Max(1, bubbleWidth - padding.Horizontal);
+            var blocks = document.Blocks;
+            if (layout.Blocks.Length != blocks.Count)
             {
-                var item = items[docIndex];
-                if (item.Content is null)
-                {
-                    throw new InvalidOperationException("DocumentFlowItem.Content cannot be null.");
-                }
-
-                layout.Documents.Add(BuildDocumentLayout(item, docIndex, viewportWidth, layout.DefaultPadding, _currentReuseKeys));
+                layout.Blocks = new BlockPosition[blocks.Count];
             }
 
-            layout.UpdateOffsets(0);
-            PruneRecyclePool(_currentReuseKeys);
-            _currentReuseKeys.Clear();
+            var y = Math.Max(0, padding.Top);
+            for (var index = 0; index < blocks.Count; index++)
+            {
+                var block = blocks[index];
+                var top = y + block.MarginTop;
+                var bottom = top + GetBlockHeight(block, innerWidth);
+                layout.Blocks[index] = new BlockPosition(top, bottom);
+                y = bottom + block.MarginBottom;
+            }
+
+            layout.BubbleWidth = bubbleWidth;
+            layout.TotalHeight = Math.Max(1, y + Math.Max(0, padding.Bottom));
+            layout.Version = document.Version;
             return layout;
         }
 
-        private DocumentLayout BuildDocumentLayout(
-            DocumentFlowItem item,
-            int docIndex,
-            int viewportWidth,
-            Thickness defaultPadding,
-            HashSet<object>? currentReuseKeys = null)
+        private int GetBlockHeight(BlockEntry block, int width)
         {
-            var content = item.Content;
-            var bubbleWidth = ResolveBubbleWidth(item, viewportWidth);
-            var padding = item.Padding ?? defaultPadding;
-            var innerWidth = Math.Max(1, bubbleWidth - padding.Horizontal);
-            var blockCount = content.BlockCount;
-            var blocks = blockCount == 0 ? Array.Empty<BlockLayout>() : new BlockLayout[blockCount];
-
-            var currentY = Math.Max(0, padding.Top);
-            for (var blockIndex = 0; blockIndex < blockCount; blockIndex++)
+            if (!block.TryGetHeight(width, out var height))
             {
-                var block = content.GetBlock(blockIndex);
-                currentReuseKeys?.Add(NormalizeReuseKey(block.ReuseKey));
-                var marginTop = Math.Max(0, block.MarginTop);
-                var marginBottom = Math.Max(0, block.MarginBottom);
-                currentY += marginTop;
-
-                var blockHeight = MeasureBlockHeight(docIndex, blockIndex, block, innerWidth);
-                var blockTop = currentY;
-                currentY += blockHeight;
-                var blockBottom = currentY;
-                currentY += marginBottom;
-
-                blocks[blockIndex] = new BlockLayout(
-                    block,
-                    block.Version,
-                    Math.Max(1, blockHeight),
-                    blockTop,
-                    blockBottom,
-                    marginTop,
-                    marginBottom);
+                height = block.Visual is { } visual ? MeasureVisual(visual, width) : MeasureHiddenBlock(block, width);
+                block.SetHeight(width, height);
             }
 
-            currentY += Math.Max(0, padding.Bottom);
-
-            return new DocumentLayout
-            {
-                ContentVersion = content.Version,
-                BubbleWidth = bubbleWidth,
-                TotalHeight = Math.Max(1, currentY),
-                Blocks = blocks,
-            };
+            return height;
         }
 
-        private int MeasureBlockHeight(int docIndex, int blockIndex, DocumentFlowBlock block, int width)
+        private static int MeasureVisual(Visual visual, int width)
         {
-            var key = MakeBlockKey(docIndex, blockIndex);
-            if (_activeBlocks.TryGetValue(key, out var active) && ReferenceEquals(active.Block, block))
-            {
-                active.Visual.Measure(new LayoutConstraints(0, width, 0, LayoutConstants.Infinite));
-                return Math.Max(1, active.Visual.DesiredSize.Height);
-            }
-
-            var reuseKey = NormalizeReuseKey(block.ReuseKey);
-            var visual = AcquireRecycledOrCreate(block, reuseKey);
             visual.Measure(new LayoutConstraints(0, width, 0, LayoutConstants.Infinite));
-            var measuredHeight = Math.Max(1, visual.DesiredSize.Height);
-            block.Release(visual);
-            StoreRecycledVisual(reuseKey, visual);
-            return measuredHeight;
+            return Math.Max(1, visual.DesiredSize.Height);
         }
 
-        private void RealizeVisibleBlocks(in Rectangle rect)
+        private int MeasureHiddenBlock(BlockEntry block, int width)
         {
-            if (CurrentLayout.Documents.Count == 0)
+            _updatedBlock = block;
+            try
             {
-                RecycleAllActiveBlocks();
-                return;
-            }
-
-            var layoutRefreshCount = 0;
-
-        RestartRealization:
-            _arrangeGeneration++;
-
-            var viewportTop = _scroll.OffsetY;
-            var viewportBottom = viewportTop + rect.Height;
-            var firstDocument = FindDocumentForRow(viewportTop);
-            var lastDocument = FindDocumentForRow(Math.Max(viewportTop, viewportBottom - 1));
-            if (firstDocument < 0 || lastDocument < firstDocument)
-            {
-                RecycleStaleActiveBlocks();
-                return;
-            }
-
-            for (var docIndex = firstDocument; docIndex <= lastDocument; docIndex++)
-            {
-                var layout = CurrentLayout.Documents[docIndex];
-                var item = _owner._items[docIndex];
-                var padding = item.Padding ?? _owner.ItemPadding;
-
-                var docTop = CurrentLayout.Offsets[docIndex];
-                var docY = rect.Y + (docTop - _scroll.OffsetY);
-                var bubbleRect = ResolveBubbleRect(rect, item, layout.BubbleWidth, layout.TotalHeight, docY);
-
-                var innerX = bubbleRect.X + padding.Left;
-                var innerWidth = Math.Max(1, bubbleRect.Width - padding.Horizontal);
-                var localViewportTop = viewportTop - docTop;
-                var localViewportBottom = viewportBottom - docTop;
-
-                var firstBlock = FindFirstVisibleBlock(layout.Blocks, localViewportTop);
-                var lastBlock = FindLastVisibleBlock(layout.Blocks, localViewportBottom);
-                if (firstBlock < 0 || lastBlock < firstBlock)
+                var visual = AcquireVisual(block);
+                if (visual.Parent is not null)
                 {
-                    continue;
+                    // Another block shows the same visual.
+                    return MeasureVisual(visual, width);
                 }
 
-                for (var blockIndex = firstBlock; blockIndex <= lastBlock; blockIndex++)
+                var size = _hiddenBlocks.Measure(block, visual, new LayoutConstraints(0, width, 0, LayoutConstants.Infinite));
+                block.Block.Release(visual);
+                StoreRecycledVisual(block.ReuseKey, visual);
+                return Math.Max(1, size.Height);
+            }
+            finally
+            {
+                _updatedBlock = null;
+            }
+        }
+
+        /// <summary>
+        /// Brings the entries up to date with the items, and forgets the heights of the blocks that have changed.
+        /// </summary>
+        private void UpdateDocuments()
+        {
+            var items = _owner._items;
+            var itemSpacing = Math.Max(0, _owner.ItemSpacing);
+            var itemPadding = _owner.ItemPadding;
+            FollowScroll();
+
+            if (_areHeightsUnknown)
+            {
+                ForgetAllHeights();
+            }
+
+            if (_itemsVersion != items.Version)
+            {
+                UpdateItems(items);
+            }
+
+            if (_itemSpacing != itemSpacing || _itemPadding != itemPadding)
+            {
+                _itemSpacing = itemSpacing;
+                _itemPadding = itemPadding;
+                foreach (var document in _documents)
                 {
-                    var blockLayout = layout.Blocks[blockIndex];
-                    var blockRect = new Rectangle(
-                        innerX,
-                        docY + blockLayout.Top,
-                        innerWidth,
-                        blockLayout.Height);
+                    MarkChanged(document);
+                }
 
-                    if (!IntersectsVertically(blockRect, rect))
-                    {
-                        continue;
-                    }
+                _version++;
+            }
 
-                    var requiresMeasure = false;
-                    var key = MakeBlockKey(docIndex, blockIndex);
-                    if (!_activeBlocks.TryGetValue(key, out var active) || !ReferenceEquals(active.Block, blockLayout.Block))
-                    {
-                        if (active is not null)
-                        {
-                            RecycleActiveBlock(key, active);
-                        }
-
-                        var reuseKey = NormalizeReuseKey(blockLayout.Block.ReuseKey);
-                        var visual = AcquireRecycledOrCreate(blockLayout.Block, reuseKey);
-                        active = new ActiveBlockVisual(visual, blockLayout.Block, reuseKey, blockLayout.Version);
-                        _activeBlocks[key] = active;
-                        AddActiveChild(key, visual);
-                        requiresMeasure = true;
-                    }
-                    else if (active.BlockVersion != blockLayout.Version)
-                    {
-                        if (!blockLayout.Block.TryUpdate(active.Visual))
-                        {
-                            RecycleActiveBlock(key, active);
-
-                            var reuseKey = NormalizeReuseKey(blockLayout.Block.ReuseKey);
-                            var visual = AcquireRecycledOrCreate(blockLayout.Block, reuseKey);
-                            active = new ActiveBlockVisual(visual, blockLayout.Block, reuseKey, blockLayout.Version);
-                            _activeBlocks[key] = active;
-                            AddActiveChild(key, visual);
-                            requiresMeasure = true;
-                        }
-                        else
-                        {
-                            active.BlockVersion = blockLayout.Version;
-                            requiresMeasure = true;
-                        }
-                    }
-
-                    if (requiresMeasure)
-                    {
-                        active.Visual.Measure(new LayoutConstraints(0, blockRect.Width, 0, LayoutConstants.Infinite));
-                        var measuredHeight = Math.Max(1, active.Visual.DesiredSize.Height);
-                        if (measuredHeight != blockLayout.Height && layoutRefreshCount < 4)
-                        {
-                            // Newly realized visuals can measure differently once attached (for example themed or nested
-                            // scrollable content). Refresh the cached document layout before arranging into a stale height.
-                            RefreshLayoutForRealizedVisualSizeChange(docIndex, rect.Width);
-                            layoutRefreshCount++;
-                            goto RestartRealization;
-                        }
-                    }
-
-                    active.Generation = _arrangeGeneration;
-                    active.Visual.Arrange(blockRect);
+            foreach (var block in _activeBlocks)
+            {
+                if (block.Visual!.IsMeasureDirty)
+                {
+                    ForgetHeights(block);
                 }
             }
 
-            RecycleStaleActiveBlocks();
+            if (_outdatedBlocks.Count > 0)
+            {
+                foreach (var block in _outdatedBlocks)
+                {
+                    if (!block.IsRemoved)
+                    {
+                        ForgetHeights(block);
+                    }
+                }
+
+                _outdatedBlocks.Clear();
+            }
+
+            for (var index = 0; index < _documents.Count; index++)
+            {
+                UpdateDocument(_documents[index]);
+            }
+
+            TrimRecyclePool();
         }
 
-        private void RefreshLayoutForRealizedVisualSizeChange(int documentIndex, int viewportWidth)
+        private void UpdateItems(BindableList<DocumentFlowItem> items)
         {
-            if ((uint)documentIndex >= (uint)CurrentLayout.Documents.Count || (uint)documentIndex >= (uint)_owner._items.Count)
+            var version = items.Version;
+            var change = EntryChange<DocumentEntry>.Find(
+                _documents,
+                items.Count,
+                index => items[index].Content ?? throw new InvalidOperationException("DocumentFlowItem.Content cannot be null."),
+                index => new DocumentEntry(items[index]));
+
+            foreach (var document in change.GetRemoved(_documents))
+            {
+                foreach (var block in document.Blocks)
+                {
+                    block.IsRemoved = true;
+                    RemoveBlock(block);
+                }
+            }
+
+            RemoveFromView();
+            change.Apply(_documents);
+            for (var index = 0; index < _documents.Count; index++)
+            {
+                var item = items[index];
+                if (_documents[index].Item != item)
+                {
+                    _documents[index].Item = item;
+                    MarkChanged(_documents[index]);
+                }
+            }
+
+            _itemsVersion = version;
+            _version++;
+        }
+
+        private void UpdateDocument(DocumentEntry document)
+        {
+            var content = document.Item.Content;
+            var contentVersion = content.Version;
+            var blocks = document.Blocks;
+
+            var hasSameBlocks = content.BlockCount == blocks.Count;
+            for (var index = 0; hasSameBlocks && index < blocks.Count; index++)
+            {
+                hasSameBlocks = ReferenceEquals(blocks[index].Block, content.GetBlock(index));
+            }
+
+            if (!hasSameBlocks)
+            {
+                UpdateBlocks(document, content);
+            }
+
+            // The version of a content also stands for the data of its blocks. A flow document only adds blocks.
+            var haveBlocksChanged = document.ContentVersion != contentVersion && content is not FlowDocument;
+            document.ContentVersion = contentVersion;
+
+            foreach (var block in blocks)
+            {
+                var hasChanged = block.UpdateVersion();
+                if (hasChanged)
+                {
+                    UpdateBlock(block);
+                }
+
+                if (hasChanged || haveBlocksChanged)
+                {
+                    ForgetHeights(block);
+                }
+
+                if (block.UpdateMargins())
+                {
+                    MarkChanged(document);
+                }
+            }
+        }
+
+        private void UpdateBlocks(DocumentEntry document, IDocumentFlowContent content)
+        {
+            var blocks = document.Blocks;
+            var change = EntryChange<BlockEntry>.Find(blocks, content.BlockCount, content.GetBlock, index => AddBlock(document, content.GetBlock(index)));
+            foreach (var block in change.GetRemoved(blocks))
+            {
+                RemoveBlock(block);
+            }
+
+            RemoveFromView();
+            change.Apply(blocks);
+            MarkChanged(document);
+        }
+
+        private BlockEntry AddBlock(DocumentEntry document, DocumentFlowBlock block)
+        {
+            var entry = new BlockEntry(document, block);
+            AddReuseKey(entry);
+            return entry;
+        }
+
+        private void UpdateBlock(BlockEntry block)
+        {
+            var hasOtherReuseKey = !block.ReuseKey.Equals(block.Block.ReuseKey ?? DefaultReuseKey);
+            if (block.Visual is { } visual && (hasOtherReuseKey || !block.Block.TryUpdate(visual)))
+            {
+                DeactivateBlock(block);
+            }
+
+            if (hasOtherReuseKey)
+            {
+                RemoveReuseKey(block);
+                AddReuseKey(block);
+            }
+        }
+
+        private void AddReuseKey(BlockEntry block)
+        {
+            block.ReuseKey = block.Block.ReuseKey ?? DefaultReuseKey;
+            CollectionsMarshal.GetValueRefOrAddDefault(_reuseKeyCounts, block.ReuseKey, out _)++;
+        }
+
+        private void RemoveReuseKey(BlockEntry block)
+        {
+            if (--CollectionsMarshal.GetValueRefOrAddDefault(_reuseKeyCounts, block.ReuseKey, out _) == 0)
+            {
+                _unusedReuseKeys.Add(block.ReuseKey);
+            }
+        }
+
+        private void RemoveBlock(BlockEntry block)
+        {
+            if (block.Visual is not null)
+            {
+                DeactivateBlock(block);
+            }
+
+            _hiddenBlocks.Forget(block);
+            RemoveReuseKey(block);
+        }
+
+        /// <summary>
+        /// Drops the recycled visuals that no block can take over any more.
+        /// </summary>
+        private void TrimRecyclePool()
+        {
+            foreach (var reuseKey in _unusedReuseKeys)
+            {
+                // A block that was added in the same update can have the key again.
+                if (_reuseKeyCounts.TryGetValue(reuseKey, out var count) && count == 0)
+                {
+                    _reuseKeyCounts.Remove(reuseKey);
+                    if (_recyclePool.Remove(reuseKey, out var stack))
+                    {
+                        _recycledVisualCount -= stack.Count;
+                    }
+                }
+            }
+
+            _unusedReuseKeys.Clear();
+        }
+
+        private void MarkChanged(DocumentEntry document)
+        {
+            document.Version++;
+            _version++;
+        }
+
+        private void ForgetHeights(BlockEntry block)
+        {
+            block.ForgetHeights();
+            if (block.Visual is null)
+            {
+                _hiddenBlocks.Forget(block);
+            }
+
+            MarkChanged(block.Document);
+        }
+
+        private void ForgetAllHeights()
+        {
+            _areHeightsUnknown = false;
+            foreach (var document in _documents)
+            {
+                foreach (var block in document.Blocks)
+                {
+                    ForgetHeights(block);
+                    if (App is null)
+                    {
+                        block.Visual?.ResetPhasesOfTree();
+                    }
+                }
+            }
+        }
+
+        private void OnHiddenBlockOutdated(BlockEntry block)
+        {
+            // A block can change its visual itself when it is measured or removed from the view.
+            if (block.Visual is null && !block.IsRemoved && !ReferenceEquals(block, _updatedBlock) && _outdatedBlocks.Add(block))
+            {
+                _blockHeightsChanged.Raise();
+            }
+        }
+
+        private void ForgetView()
+        {
+            _visibleDocuments.Clear();
+            _visibleBlocks.Clear();
+        }
+
+        private void SetView(FlowLayout layout, int? offset)
+        {
+            _viewVersion = _version;
+            _viewWidth = layout.Width;
+            _viewOffset = offset;
+        }
+
+        /// <summary>
+        /// Lists what is in the view now when it has scrolled since. This has to happen before the documents change.
+        /// </summary>
+        private void FollowScroll()
+        {
+            var offset = _scroll.Peek().OffsetY;
+            if (_viewVersion == _version
+                && _viewOffset != offset
+                && _layouts.Find(layout => layout.Width == _viewWidth) is { } layout
+                && layout.Version == _version)
+            {
+                ListView(layout, offset, Bounds);
+            }
+        }
+
+        /// <summary>
+        /// Forgets what has been in the view and is not in the documents any more.
+        /// </summary>
+        private void RemoveFromView()
+        {
+            var last = _visibleDocuments.Count > 0 ? _visibleDocuments[^1].Entry : null;
+            _visibleBlocks.RemoveAll(static block => block.Entry.IsRemoved);
+            _visibleDocuments.RemoveAll(static document => document.Entry.IsRemoved);
+            if (last is null || _visibleDocuments.Count > 0)
             {
                 return;
             }
 
-            var previousExtentHeight = CurrentLayout.ExtentHeight;
-            CurrentLayout.Documents[documentIndex] = BuildDocumentLayout(_owner._items[documentIndex], documentIndex, viewportWidth, _owner.ItemPadding);
-            CurrentLayout.UpdateOffsets(documentIndex);
-            _scroll.SetExtent(viewportWidth, CurrentLayout.ExtentHeight);
-            QueueFollowTailScrollIfExtentChanged(previousExtentHeight);
+            // Nothing of the view is left: what comes next moves to its start.
+            var next = _documents.FindIndex(_documents.IndexOf(last) + 1, static document => !document.IsRemoved);
+            if (next >= 0)
+            {
+                _visibleDocuments.Add(new VisibleDocument(_documents[next], _scroll.Peek().OffsetY, Bounds: default));
+            }
+        }
+
+        /// <summary>
+        /// Updates the scroll model, scrolls as far as the first of what has been in the view has moved, and lists what is in the view now.
+        /// </summary>
+        private void UpdateView(FlowLayout layout, in Rectangle rect)
+        {
+            var previous = _scroll.Peek();
+            _scroll.SetViewport(rect.Width, rect.Height);
+            _scroll.SetExtent(rect.Width, layout.ExtentHeight);
+            if (layout.ExtentHeight != previous.ExtentHeight || rect.Height != previous.ViewportHeight)
+            {
+                _owner.QueueDeferredFollowTailScroll();
+            }
+
+            // At its start, the view shows whatever comes first.
+            var hasChanged = _viewVersion != _version || _viewWidth != rect.Width;
+            if (hasChanged && previous.OffsetY > 0 && !_owner.FollowTail && !_owner.HasPendingScrollRequest)
+            {
+                var shift = GetViewShift(layout);
+                if (shift != 0)
+                {
+                    _scroll.SetOffset(previous.OffsetX, previous.OffsetY + shift);
+                }
+            }
+
             _owner.TryApplyPendingScrollRequest();
+            ListView(layout, _scroll.OffsetY, rect);
         }
 
-        private void RecycleActiveBlocksNoLongerMatchingItems(BindableList<DocumentFlowItem> items)
+        private void ListView(FlowLayout layout, int viewportTop, in Rectangle rect)
         {
-            if (_activeBlocks.Count == 0)
+            SetView(layout, viewportTop);
+            ForgetView();
+            for (var index = FindDocumentForRow(layout, viewportTop); index < layout.DocumentCount && layout.Offsets[index] < viewportTop + rect.Height; index++)
             {
-                return;
-            }
+                var document = _documents[index];
+                var documentLayout = GetDocumentLayout(document, layout.Width);
+                var top = layout.Offsets[index];
+                var bounds = ResolveBubbleRect(rect, document.Item, documentLayout.BubbleWidth, documentLayout.TotalHeight, rect.Y + top - viewportTop);
+                _visibleDocuments.Add(new VisibleDocument(document, top, bounds));
 
-            _staleKeys.Clear();
-            foreach (var pair in _activeBlocks)
-            {
-                var documentIndex = (int)(pair.Key >> 32);
-                var blockIndex = (int)(pair.Key & 0xFFFFFFFF);
-                if ((uint)documentIndex >= (uint)items.Count)
+                var padding = document.Item.Padding ?? _itemPadding;
+                var innerWidth = Math.Max(1, bounds.Width - padding.Horizontal);
+                var positions = documentLayout.Blocks;
+                for (var blockIndex = FindFirstVisibleBlock(positions, viewportTop - top);
+                     (uint)blockIndex < (uint)positions.Length && top + positions[blockIndex].Top < viewportTop + rect.Height;
+                     blockIndex++)
                 {
-                    _staleKeys.Add(pair.Key);
-                    continue;
-                }
-
-                var content = items[documentIndex].Content;
-                if (content is null ||
-                    (uint)blockIndex >= (uint)content.BlockCount ||
-                    !ReferenceEquals(content.GetBlock(blockIndex), pair.Value.Block))
-                {
-                    _staleKeys.Add(pair.Key);
-                }
-            }
-
-            for (var i = 0; i < _staleKeys.Count; i++)
-            {
-                var key = _staleKeys[i];
-                if (_activeBlocks.TryGetValue(key, out var active))
-                {
-                    RecycleActiveBlock(key, active);
+                    var position = positions[blockIndex];
+                    var blockBounds = new Rectangle(bounds.X + padding.Left, bounds.Y + position.Top, innerWidth, position.Bottom - position.Top);
+                    _visibleBlocks.Add(new VisibleBlock(document.Blocks[blockIndex], top + position.Top, blockBounds));
                 }
             }
         }
 
-        private void AddActiveChild(long key, Visual visual)
+        private int GetViewShift(FlowLayout layout)
         {
-            RecycleStaleActiveBlockOwningVisual(key, visual);
-            _activeChildren.Add(visual);
-        }
-
-        private void RecycleStaleActiveBlockOwningVisual(long key, Visual visual)
-        {
-            if (!ReferenceEquals(visual.Parent, this))
+            if (_visibleBlocks.Count > 0)
             {
-                return;
+                var (block, top, _) = _visibleBlocks[0];
+                var blockIndex = block.Document.Blocks.IndexOf(block);
+                return GetTop(block.Document) + GetDocumentLayout(block.Document, layout.Width).Blocks[blockIndex].Top - top;
             }
 
-            long staleKey = 0;
-            ActiveBlockVisual? staleActive = null;
-            foreach (var pair in _activeBlocks)
+            return _visibleDocuments.Count > 0 ? GetTop(_visibleDocuments[0].Entry) - _visibleDocuments[0].Top : 0;
+
+            int GetTop(DocumentEntry document) => layout.Offsets[_documents.IndexOf(document)];
+        }
+
+        /// <summary>
+        /// Arranges the blocks in the view.
+        /// </summary>
+        /// <returns><see langword="false"/> when a block has another height than expected or has changed the documents: start again.</returns>
+        private bool TryRealizeView(in Rectangle rect, bool isLastAttempt)
+        {
+            _arrangeGeneration++;
+            UpdateView(PeekLayout(rect.Width), rect);
+
+            // A visual can change the documents when it is attached or laid out, and with them the list.
+            var version = _version;
+            for (var index = 0; index < _visibleBlocks.Count && _version == version; index++)
             {
-                if (pair.Key != key &&
-                    pair.Value.Generation != _arrangeGeneration &&
-                    ReferenceEquals(pair.Value.Visual, visual))
+                var (block, _, bounds) = _visibleBlocks[index];
+                if (block.Visual is null)
                 {
-                    staleKey = pair.Key;
-                    staleActive = pair.Value;
+                    ActivateBlock(block);
+                    if (_version != version)
+                    {
+                        break;
+                    }
+                }
+
+                block.Generation = _arrangeGeneration;
+                var height = MeasureVisual(block.Visual!, bounds.Width);
+                if (_version != version)
+                {
                     break;
                 }
-            }
 
-            if (staleActive is not null)
-            {
-                RecycleActiveBlock(staleKey, staleActive, storeVisual: false);
-            }
-        }
-
-        private static bool IntersectsVertically(in Rectangle a, in Rectangle b)
-        {
-            var top = Math.Max(a.Y, b.Y);
-            var bottom = Math.Min(a.Bottom, b.Bottom);
-            return top < bottom;
-        }
-
-        private void RecycleStaleActiveBlocks()
-        {
-            _staleKeys.Clear();
-            foreach (var pair in _activeBlocks)
-            {
-                if (pair.Value.Generation != _arrangeGeneration)
+                if (height != bounds.Height && !isLastAttempt)
                 {
-                    _staleKeys.Add(pair.Key);
+                    block.ForgetHeights();
+                    block.SetHeight(bounds.Width, height);
+                    MarkChanged(block.Document);
+                    break;
+                }
+
+                block.Visual!.Arrange(bounds);
+            }
+
+            return _version == version;
+        }
+
+        private void ActivateBlock(BlockEntry block)
+        {
+            Visual visual;
+            _updatedBlock = block;
+            try
+            {
+                visual = AcquireVisual(block);
+            }
+            finally
+            {
+                _updatedBlock = null;
+            }
+
+            if (ReferenceEquals(visual.Parent, this))
+            {
+                // It still shows a block that has left the view.
+                var previous = _activeBlocks.Find(other => ReferenceEquals(other.Visual, visual) && other.Generation != _arrangeGeneration);
+                if (previous is not null)
+                {
+                    DeactivateBlock(previous, storeVisual: false);
                 }
             }
 
-            for (var i = 0; i < _staleKeys.Count; i++)
-            {
-                var key = _staleKeys[i];
-                if (_activeBlocks.TryGetValue(key, out var active))
-                {
-                    RecycleActiveBlock(key, active);
-                }
-            }
+            _hiddenBlocks.Forget(block);
+            _activeChildren.Add(visual);
+            block.Visual = visual;
+            _activeBlocks.Add(block);
         }
 
-        private void RecycleAllActiveBlocks()
+        private void DeactivateBlock(BlockEntry block, bool storeVisual = true)
         {
-            _staleKeys.Clear();
-            foreach (var key in _activeBlocks.Keys)
+            var visual = block.Visual!;
+            var outerUpdatedBlock = _updatedBlock;
+            _updatedBlock = block;
+            var isUpToDate = true;
+            try
             {
-                _staleKeys.Add(key);
-            }
-
-            for (var i = 0; i < _staleKeys.Count; i++)
-            {
-                var key = _staleKeys[i];
-                if (_activeBlocks.TryGetValue(key, out var active))
+                if (block.IsRemoved)
                 {
-                    RecycleActiveBlock(key, active);
+                    RemoveVisual(block);
+                }
+                else
+                {
+                    isUpToDate = _hiddenBlocks.TakeOver(block, visual, _removeVisual);
                 }
             }
-        }
+            finally
+            {
+                _updatedBlock = outerUpdatedBlock;
+            }
 
-        private void RecycleActiveBlock(long key, ActiveBlockVisual active, bool storeVisual = true)
-        {
-            active.Block.Release(active.Visual);
-            _activeChildren.Remove(active.Visual);
-            _activeBlocks.Remove(key);
             if (storeVisual)
             {
-                StoreRecycledVisual(active.ReuseKey, active.Visual);
+                StoreRecycledVisual(block.ReuseKey, visual);
+            }
+
+            if (!isUpToDate)
+            {
+                OnHiddenBlockOutdated(block);
             }
         }
 
-        private Visual AcquireRecycledOrCreate(DocumentFlowBlock block, object reuseKey)
+        private void RemoveVisual(BlockEntry block)
         {
-            while (TryTakeRecycledVisual(reuseKey, out var recycled))
+            var visual = block.Visual!;
+            block.Block.Release(visual);
+            block.Visual = null;
+            _activeBlocks.Remove(block);
+            _activeChildren.Remove(visual);
+        }
+
+        private void DeactivateStaleBlocks()
+        {
+            foreach (var block in _activeBlocks)
             {
-                if (block.TryUpdate(recycled))
+                if (block.Generation != _arrangeGeneration)
+                {
+                    _staleBlocks.Add(block);
+                }
+            }
+
+            foreach (var block in _staleBlocks)
+            {
+                if (block.Visual is not null)
+                {
+                    DeactivateBlock(block);
+                }
+            }
+
+            _staleBlocks.Clear();
+        }
+
+        private Visual AcquireVisual(BlockEntry block)
+        {
+            while (TryTakeRecycledVisual(block.ReuseKey, out var recycled))
+            {
+                _hiddenBlocks.Reuse(block, recycled);
+                if (block.Block.TryUpdate(recycled))
                 {
                     return recycled;
                 }
             }
 
-            return block.CreateVisual();
+            // A block can also return a visual that exists already and that others change.
+            using (BindingManager.Current.StartTracking("DocumentFlow.CreateVisual"))
+            {
+                var visual = block.Block.CreateVisual();
+                if (CreationScope.Current.HasCreated(visual))
+                {
+                    _hiddenBlocks.AddRecyclable(visual);
+                }
+
+                return visual;
+            }
         }
 
         private bool TryTakeRecycledVisual(object reuseKey, out Visual visual)
@@ -1262,7 +1389,8 @@ public sealed partial class DocumentFlow : Visual, IScrollable
 
         private void StoreRecycledVisual(object reuseKey, Visual visual)
         {
-            if (_recycledVisualCount >= MaxRecycledVisuals)
+            // The last block with this key can be gone by now.
+            if (_recycledVisualCount >= MaxRecycledVisuals || !_reuseKeyCounts.ContainsKey(reuseKey))
             {
                 return;
             }
@@ -1282,42 +1410,7 @@ public sealed partial class DocumentFlow : Visual, IScrollable
             _recycledVisualCount++;
         }
 
-        private void PruneRecyclePool(HashSet<object> currentReuseKeys)
-        {
-            _staleReuseKeys.Clear();
-            foreach (var pair in _recyclePool)
-            {
-                if (!currentReuseKeys.Contains(pair.Key))
-                {
-                    _staleReuseKeys.Add(pair.Key);
-                }
-            }
-
-            for (var index = 0; index < _staleReuseKeys.Count; index++)
-            {
-                if (_recyclePool.Remove(_staleReuseKeys[index], out var stack))
-                {
-                    _recycledVisualCount -= stack.Count;
-                }
-            }
-
-            _staleReuseKeys.Clear();
-        }
-
-        private void ClearRecyclePool()
-        {
-            _recyclePool.Clear();
-            _staleReuseKeys.Clear();
-            _currentReuseKeys.Clear();
-            _recycledVisualCount = 0;
-        }
-
-        private static object NormalizeReuseKey(object? reuseKey) => reuseKey ?? DefaultReuseKey;
-
-        private static long MakeBlockKey(int documentIndex, int blockIndex)
-            => ((long)documentIndex << 32) | (uint)blockIndex;
-
-        private int ResolveBubbleWidth(DocumentFlowItem item, int viewportWidth)
+        private static int ResolveBubbleWidth(DocumentFlowItem item, int viewportWidth)
         {
             viewportWidth = Math.Max(1, viewportWidth);
             if (item.Alignment == DocumentFlowAlignment.Stretch)
@@ -1383,43 +1476,14 @@ public sealed partial class DocumentFlow : Visual, IScrollable
             return new Rectangle(x, y, bubbleWidth, bubbleHeight);
         }
 
-        private int FindDocumentForRow(int row)
+        private static int FindDocumentForRow(FlowLayout layout, int row)
         {
-            var count = CurrentLayout.Documents.Count;
-            if (count == 0)
-            {
-                return -1;
-            }
-
-            if (row <= 0)
-            {
-                return 0;
-            }
-
-            if (row >= CurrentLayout.Offsets[count])
-            {
-                return count - 1;
-            }
-
-            var lo = 0;
-            var hi = count;
-            while (lo < hi)
-            {
-                var mid = (lo + hi) >> 1;
-                if (CurrentLayout.Offsets[mid] <= row)
-                {
-                    lo = mid + 1;
-                }
-                else
-                {
-                    hi = mid;
-                }
-            }
-
-            return Math.Max(0, lo - 1);
+            // The last document that starts at the row or before.
+            var index = layout.Offsets.AsSpan(0, layout.DocumentCount).BinarySearch(row);
+            return Math.Max(0, index >= 0 ? index : ~index - 1);
         }
 
-        private static int FindFirstVisibleBlock(BlockLayout[] blocks, int localViewportTop)
+        private static int FindFirstVisibleBlock(BlockPosition[] blocks, int localViewportTop)
         {
             if (blocks.Length == 0)
             {
@@ -1442,32 +1506,6 @@ public sealed partial class DocumentFlow : Visual, IScrollable
             }
 
             return lo < blocks.Length ? lo : -1;
-        }
-
-        private static int FindLastVisibleBlock(BlockLayout[] blocks, int localViewportBottom)
-        {
-            if (blocks.Length == 0)
-            {
-                return -1;
-            }
-
-            var lo = 0;
-            var hi = blocks.Length;
-            while (lo < hi)
-            {
-                var mid = (lo + hi) >> 1;
-                if (blocks[mid].Top < localViewportBottom)
-                {
-                    lo = mid + 1;
-                }
-                else
-                {
-                    hi = mid;
-                }
-            }
-
-            var index = lo - 1;
-            return index >= 0 ? index : -1;
         }
 
         private static void FillRect(CellBuffer buffer, in Rectangle rect, Style style)
@@ -1536,94 +1574,247 @@ public sealed partial class DocumentFlow : Visual, IScrollable
             }
         }
 
-        private sealed class ActiveBlockVisual
+        /// <summary>
+        /// What is known about an element of a list, for as long as the element is in the list.
+        /// </summary>
+        private abstract class Entry
         {
-            public ActiveBlockVisual(Visual visual, DocumentFlowBlock block, object reuseKey, int blockVersion)
-            {
-                Visual = visual;
-                Block = block;
-                ReuseKey = reuseKey;
-                BlockVersion = blockVersion;
-            }
+            /// <summary>Gets the element.</summary>
+            public abstract object Key { get; }
 
-            public Visual Visual { get; }
-
-            public DocumentFlowBlock Block { get; }
-
-            public object ReuseKey { get; }
-
-            public int BlockVersion { get; set; }
-
-            public int Generation { get; set; }
+            public bool IsRemoved { get; set; }
         }
 
         /// <summary>
-        /// The heights and the positions of all documents for one width.
+        /// The change that brings a list of entries up to date.
         /// </summary>
-        private sealed class FlowLayout
+        /// <param name="Start">The index of the first entry that is replaced.</param>
+        /// <param name="ReplacedCount">The number of entries that are replaced.</param>
+        /// <param name="Replacements">The entries that take their place, which can be some of them.</param>
+        private readonly record struct EntryChange<TEntry>(int Start, int ReplacedCount, TEntry[] Replacements) where TEntry : Entry
         {
-            public int Width { get; init; }
+            /// <summary>
+            /// Compares a list with its entries, and marks those whose element is gone as removed.
+            /// </summary>
+            public static EntryChange<TEntry> Find(List<TEntry> entries, int count, Func<int, object> getKey, Func<int, TEntry> create)
+            {
+                var start = 0;
+                while (start < entries.Count && start < count && ReferenceEquals(entries[start].Key, getKey(start)))
+                {
+                    start++;
+                }
 
-            public int ItemsVersion { get; init; }
+                var end = 0;
+                while (end < entries.Count - start && end < count - start && ReferenceEquals(entries[^(end + 1)].Key, getKey(count - 1 - end)))
+                {
+                    end++;
+                }
 
-            public int ItemSpacing { get; init; }
+                var replaced = entries.GetRange(start, entries.Count - start - end);
+                var replacements = new TEntry[count - start - end];
+                var entriesByKey = new Dictionary<object, TEntry>(replaced.Count, ReferenceEqualityComparer.Instance);
+                foreach (var entry in replaced)
+                {
+                    entriesByKey.TryAdd(entry.Key, entry);
+                }
 
-            public Thickness DefaultPadding { get; init; }
+                for (var index = 0; index < replacements.Length; index++)
+                {
+                    replacements[index] = entriesByKey.Remove(getKey(start + index), out var entry) ? entry : create(start + index);
+                }
 
-            public List<DocumentLayout> Documents { get; } = [];
+                foreach (var entry in replaced)
+                {
+                    entry.IsRemoved = true;
+                }
 
-            /// <summary>Gets the first row of each document, and the end of the last one.</summary>
-            public int[] Offsets { get; private set; } = [];
+                foreach (var entry in replacements)
+                {
+                    entry.IsRemoved = false;
+                }
 
-            public int ExtentHeight { get; private set; }
+                return new EntryChange<TEntry>(start, replaced.Count, replacements);
+            }
 
             /// <summary>
-            /// Computes the positions again after the heights of a document and of any that follow it have changed.
+            /// Gets the entries whose element is gone.
             /// </summary>
-            public void UpdateOffsets(int firstChangedDocument)
+            public IEnumerable<TEntry> GetRemoved(List<TEntry> entries)
+                => entries.GetRange(Start, ReplacedCount).Where(static entry => entry.IsRemoved);
+
+            public void Apply(List<TEntry> entries)
             {
-                if (Offsets.Length != Documents.Count + 1)
-                {
-                    Offsets = new int[Documents.Count + 1];
-                    firstChangedDocument = 0;
-                }
-
-                var spacing = Math.Max(0, ItemSpacing);
-                var offset = Offsets[firstChangedDocument];
-                for (var index = firstChangedDocument; index < Documents.Count; index++)
-                {
-                    offset += Documents[index].TotalHeight;
-                    if (index + 1 < Documents.Count)
-                    {
-                        offset += spacing;
-                    }
-
-                    Offsets[index + 1] = offset;
-                }
-
-                ExtentHeight = Math.Max(0, offset);
+                entries.RemoveRange(Start, ReplacedCount);
+                entries.InsertRange(Start, Replacements);
             }
         }
 
-        private sealed class DocumentLayout
+        private sealed class DocumentEntry(DocumentFlowItem item) : Entry
         {
-            public int ContentVersion { get; init; }
+            // The last ones used, for different widths of the viewport.
+            private readonly List<DocumentLayout> _layouts = new(2);
 
-            public int BubbleWidth { get; init; }
+            public override object Key => Item.Content;
 
-            public int TotalHeight { get; init; }
+            public DocumentFlowItem Item { get; set; } = item;
 
-            public BlockLayout[] Blocks { get; init; } = Array.Empty<BlockLayout>();
+            public int ContentVersion { get; set; } = item.Content.Version;
+
+            public List<BlockEntry> Blocks { get; } = new(1);
+
+            /// <summary>Gets or sets a number that differs once the document has to be laid out again.</summary>
+            public int Version { get; set; } = 1;
+
+            public DocumentLayout GetOrAddLayout(int viewportWidth)
+            {
+                foreach (var existing in _layouts)
+                {
+                    if (existing.Width == viewportWidth)
+                    {
+                        return existing;
+                    }
+                }
+
+                if (_layouts.Count == MaxWidths)
+                {
+                    _layouts.RemoveAt(0);
+                }
+
+                var layout = new DocumentLayout(viewportWidth);
+                _layouts.Add(layout);
+                return layout;
+            }
         }
 
-        private readonly record struct BlockLayout(
-            DocumentFlowBlock Block,
-            int Version,
-            int Height,
-            int Top,
-            int Bottom,
-            int MarginTop,
-            int MarginBottom);
+        private sealed class BlockEntry(DocumentEntry document, DocumentFlowBlock block) : Entry
+        {
+            private readonly List<(int Width, int Height)> _heights = new(2);
+            private int _version = block.Version;
+
+            public override object Key => Block;
+
+            public DocumentEntry Document { get; } = document;
+
+            public DocumentFlowBlock Block { get; } = block;
+
+            public object ReuseKey { get; set; } = DefaultReuseKey;
+
+            public int MarginTop { get; private set; } = Math.Max(0, block.MarginTop);
+
+            public int MarginBottom { get; private set; } = Math.Max(0, block.MarginBottom);
+
+            /// <summary>Gets or sets the visual while the block is in the view.</summary>
+            public Visual? Visual { get; set; }
+
+            /// <summary>Gets or sets the number of the last arrange that has shown the block.</summary>
+            public int Generation { get; set; }
+
+            /// <summary>Takes over the version of the block.</summary>
+            /// <returns><see langword="true"/> when it is another one.</returns>
+            public bool UpdateVersion()
+            {
+                var version = Block.Version;
+                var hasChanged = _version != version;
+                _version = version;
+                return hasChanged;
+            }
+
+            /// <summary>Takes over the margins of the block.</summary>
+            /// <returns><see langword="true"/> when they have changed.</returns>
+            public bool UpdateMargins()
+            {
+                var (top, bottom) = (Math.Max(0, Block.MarginTop), Math.Max(0, Block.MarginBottom));
+                var haveChanged = (MarginTop, MarginBottom) != (top, bottom);
+                (MarginTop, MarginBottom) = (top, bottom);
+                return haveChanged;
+            }
+
+            public bool TryGetHeight(int width, out int height)
+            {
+                foreach (var known in _heights)
+                {
+                    if (known.Width == width)
+                    {
+                        height = known.Height;
+                        return true;
+                    }
+                }
+
+                height = 0;
+                return false;
+            }
+
+            public void SetHeight(int width, int height)
+            {
+                if (_heights.Count == MaxWidths)
+                {
+                    _heights.RemoveAt(0);
+                }
+
+                _heights.Add((width, height));
+            }
+
+            public void ForgetHeights() => _heights.Clear();
+        }
+
+        /// <summary>
+        /// The place of all documents for one width.
+        /// </summary>
+        private sealed class FlowLayout(int width)
+        {
+            public int Width { get; } = width;
+
+            /// <summary>Gets or sets the version of the content that this layout is for.</summary>
+            public int Version { get; set; }
+
+            /// <summary>Gets or sets the first row of each document.</summary>
+            public int[] Offsets { get; set; } = [];
+
+            public int DocumentCount { get; set; }
+
+            public int ExtentHeight { get; set; }
+        }
+
+        /// <summary>
+        /// The place of the blocks in their document for one width.
+        /// </summary>
+        private sealed class DocumentLayout(int width)
+        {
+            public int Width { get; } = width;
+
+            /// <summary>Gets or sets the version of the document that this layout is for.</summary>
+            public int Version { get; set; }
+
+            public int BubbleWidth { get; set; }
+
+            public int TotalHeight { get; set; }
+
+            public BlockPosition[] Blocks { get; set; } = [];
+        }
+
+        /// <summary>
+        /// The rows of a block in its document.
+        /// </summary>
+        private readonly record struct BlockPosition(int Top, int Bottom);
+
+        /// <summary>
+        /// A document in the view.
+        /// </summary>
+        /// <param name="Entry">The document.</param>
+        /// <param name="Top">Its first row in the content.</param>
+        /// <param name="Bounds">Its place on the screen.</param>
+        private readonly record struct VisibleDocument(DocumentEntry Entry, int Top, Rectangle Bounds)
+        {
+            public DocumentFlowItem Item { get; } = Entry.Item;
+        }
+
+        /// <summary>
+        /// A block in the view.
+        /// </summary>
+        /// <param name="Entry">The block.</param>
+        /// <param name="Top">Its first row in the content.</param>
+        /// <param name="Bounds">Its place on the screen.</param>
+        private readonly record struct VisibleBlock(BlockEntry Entry, int Top, Rectangle Bounds);
     }
 }
 

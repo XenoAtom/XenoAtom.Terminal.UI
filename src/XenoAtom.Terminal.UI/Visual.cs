@@ -38,6 +38,9 @@ public abstract partial class Visual : DispatcherObject, IVisualElement, ITracke
     private Dictionary<object, Delegate?>? _handledEventHandlers;
     private BindableList<Command>? _commands;
     internal Dictionary<object, object?>? StyleEnvironment;
+
+    // The control that measures this visual while it is not in the tree. The visual has the styles that it would have as its child.
+    internal Visual? MeasuringControl;
     private Dictionary<BindingAccessor, ComputedPropertyRecipe>? _computedProperties;
     private List<Action<Visual>>? _dynamicUpdates;
 
@@ -691,7 +694,7 @@ public abstract partial class Visual : DispatcherObject, IVisualElement, ITracke
 
         Visual? root = null;
 
-        for (var v = this; v is not null; v = v.Parent)
+        for (var v = this; v is not null; v = v.Parent ?? v.MeasuringControl)
         {
             root = v;
             if (v.StyleEnvironment is not null && v.StyleEnvironment.TryGetValue(key, out var boxed))
@@ -736,7 +739,7 @@ public abstract partial class Visual : DispatcherObject, IVisualElement, ITracke
     private Visual ResolveStyleSourceBeforeSet<T>(StyleKey<T> key)
     {
         Visual? root = null;
-        for (var v = this; v is not null; v = v.Parent)
+        for (var v = this; v is not null; v = v.Parent ?? v.MeasuringControl)
         {
             root = v;
             if (v.StyleEnvironment is not null && v.StyleEnvironment.ContainsKey(key))
@@ -957,6 +960,46 @@ public abstract partial class Visual : DispatcherObject, IVisualElement, ITracke
         if (_dynamicUpdates is not null)
         {
             _dynamicUpdatesDirty = true;
+        }
+    }
+
+    /// <summary>
+    /// Makes the next measure run every phase of this visual and of what it contains, as after they were attached to an app.
+    /// </summary>
+    /// <remarks>
+    /// Outside the tree of an app, nothing tells a visual that a value it has read is another one now.
+    /// </remarks>
+    internal void ResetPhasesOfTree()
+    {
+        using (BindingManager.Current.SuppressReadTracking())
+        {
+            ResetPhases();
+            for (var i = 0; i < ChildrenCount; i++)
+            {
+                GetChild(i).ResetPhasesOfTree();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Adds what the size of this visual depends on, while it is in the tree of an app.
+    /// </summary>
+    internal virtual void CollectSizeReads(HashSet<Binding> reads)
+    {
+        foreach (var dependencies in (ReadOnlySpan<HashSet<Binding>?>)[_dynamicUpdateDeps, _prepareChildrenDeps, _measureDeps])
+        {
+            if (dependencies is not null)
+            {
+                reads.UnionWith(dependencies);
+            }
+        }
+
+        using (BindingManager.Current.SuppressReadTracking())
+        {
+            for (var i = 0; i < ChildrenCount; i++)
+            {
+                GetChild(i).CollectSizeReads(reads);
+            }
         }
     }
 

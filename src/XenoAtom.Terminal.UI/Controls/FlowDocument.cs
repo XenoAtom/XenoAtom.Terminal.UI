@@ -9,8 +9,13 @@ namespace XenoAtom.Terminal.UI.Controls;
 /// <summary>
 /// Represents a simple block list implementation of <see cref="IDocumentFlowContent"/>.
 /// </summary>
+/// <remarks>
+/// A document can be built on any thread. Once a <see cref="DocumentFlow"/> shows it, add blocks on the UI thread: the flow follows.
+/// </remarks>
 public sealed class FlowDocument : IDocumentFlowContent
 {
+    private static readonly BindingAccessor<int> VersionAccessor = new(nameof(Version), static document => ((FlowDocument)document)._version, setter: null);
+
     private readonly List<DocumentFlowBlock> _blocks;
     private int _version;
 
@@ -23,7 +28,14 @@ public sealed class FlowDocument : IDocumentFlowContent
     }
 
     /// <inheritdoc />
-    public int Version => _version;
+    public int Version
+    {
+        get
+        {
+            BindingManager.Current.RegisterRead(this, VersionAccessor);
+            return _version;
+        }
+    }
 
     /// <inheritdoc />
     public int BlockCount => _blocks.Count;
@@ -41,6 +53,7 @@ public sealed class FlowDocument : IDocumentFlowContent
         ArgumentNullException.ThrowIfNull(block);
         _blocks.Add(block);
         _version++;
+        BindingManager.Current.NotifyValueChanged(this, VersionAccessor);
         return this;
     }
 
