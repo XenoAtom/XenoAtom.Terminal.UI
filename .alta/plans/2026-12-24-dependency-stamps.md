@@ -108,7 +108,7 @@ Every phase: failing tests first, implementation, docs, Release build and full t
 - [ ] Release build and full tests, `lunet build`
 - [x] Screenshots exported and inspected: only `codeeditor.png` changes, its status bar now shows the whole column
 - [x] All demo pages arranged twice and laid out from scratch: 231 cases, nothing moves
-- [x] Timings compared with `97e9499`, one step of 2,000 rows, median: `TreeView` 7.9 to 2.2 ms, `VStack` 5.0 to 1.7 ms, a line added to a log 5.2 to 2.6 ms. `ListBox` (1.3 to 1.4 ms) and `DocumentFlow` (6.4 to 6.9 ms) take about 8% more, the others the same
+- [x] Timings compared with `97e9499`, one step of 2,000 rows, median: `TreeView` 7.6 to 2.2 ms, `VStack` 4.9 to 1.6 ms, a line added to a log 5.2 to 2.6 ms. `DocumentFlow` takes about 7% more (6.6 to 7.0 ms), the others the same
 - [ ] Tasks `c32r` and `mswb` completed
 
 ## Decisions
@@ -125,7 +125,7 @@ Every phase: failing tests first, implementation, docs, Release build and full t
 - An element knows the tracking scope that created it, and a run ignores the elements of its own scope while they are not attached. These scopes compare equal, so that the record `TabPage` keeps its value equality.
 - A run also ignores an existing element that is now part of something it created: to run again would add it to a second parent. What counts is where the element is when it changes, because a control can attach its content later and a tab page keeps one that it does not show. A page or a menu item that was taken out itself no longer counts.
 - An element that is attached when it is read is followed, whoever created it: a control that creates a child once relies on it.
-- An element that something else in the app depends on keeps belonging to the thread of the app after it is removed, until nothing does. The run of a visual that is not attached, such as the measure of a block that a `DocumentFlow` does not show, does not count.
+- An element that something else in the app depends on keeps belonging to the thread of the app after it is removed, until nothing does. An item, such as the one of a chart, is kept from the end of the run that reads it only: nothing tells when it leaves. The run of a visual that is not attached, such as the measure of a block that a `DocumentFlow` does not show, does not count.
 - An element that a run has read before it was attached may be written by that run. The run is out of date and runs again.
 - A visual that changes its own children while it is measured or arranged lays them out itself. Any other change of the tree during a pass repeats the pass.
 - `ScrollViewer` corrects its offsets while it is arranged, no longer after the pass. Only an offset that is bound, in either direction, is corrected after the pass: something else may have read it, and that write would be refused.
@@ -148,4 +148,5 @@ Every phase: failing tests first, implementation, docs, Release build and full t
 - Phase 6, `02663cb` and `6ef7978`: 14 findings, all fixed in two commits.
 - Fixes of phases 4 and 5, `a0e100f` to `4c5995b`: 13 findings, five of them regressions of these fixes. All fixed in `b2581c7` to `a1b926e`.
 - Fixes of phase 6, `1a953e7` and `88b3b7f`: 9 findings, one of them older. All fixed in the commits that follow.
-- Last check, `b2581c7` to `8c6255b`: 10 findings, two of them older. All fixed in the commits that follow. An element was also tied to the thread of an app for as long as the app ran, once something in it had read the element: now the readers are counted, so that a menu that was open, or a panel with its own labels, can move to another app.
+- Last check, `b2581c7` to `8c6255b`: 10 findings, two of them older. All fixed in the commits that follow. An element was also tied to the thread of an app for as long as the app ran, once something in it had read the element. Now it is free when nothing depends on it, so that a menu that was open, or a panel with its own labels, can move to another app.
+- Its fixes, `1ba537f` to `5e679f8`: 3 findings, all about when an element is free. Fixed in the commit that follows: the app looks for the readers when something leaves, and never while a run goes on.

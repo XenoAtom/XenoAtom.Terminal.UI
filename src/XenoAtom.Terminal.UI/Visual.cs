@@ -961,14 +961,17 @@ public abstract partial class Visual : DispatcherObject, IVisualElement, ITracke
 
     internal void DetachFromApp()
     {
+        if (App is { } app)
+        {
+            DetachFromApp(app);
+            app.ReleaseUnreadObjects();
+        }
+    }
+
+    private void DetachFromApp(TerminalApp app)
+    {
         using (BindingManager.Current.SuppressReadTracking())
         {
-            var app = App;
-            if (app is null)
-            {
-                return;
-            }
-
             // Remove the focus from an element that has been detached
             if (HasFocus)
             {
@@ -985,7 +988,7 @@ public abstract partial class Visual : DispatcherObject, IVisualElement, ITracke
                 var child = GetChild(i);
                 if (child.App is not null)
                 {
-                    child.DetachFromApp();
+                    child.DetachFromApp(app);
                 }
             }
 
@@ -1014,10 +1017,7 @@ public abstract partial class Visual : DispatcherObject, IVisualElement, ITracke
             app.UnregisterDependencies(this);
 
             App = null;
-            if (!HasOutsideReaders)
-            {
-                ClearDispatcher();
-            }
+            app.KeepWhileRead(this);
 
             OnDetachedFromApp(app);
         }

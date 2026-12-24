@@ -28,7 +28,6 @@ public abstract class DispatcherObject : ITrackedElement
 
     private readonly bool _followsOwnerVisual;
     private Dispatcher.Ownership? _dispatcher;
-    private int _outsideReaders;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="DispatcherObject"/> class.
@@ -96,12 +95,7 @@ public abstract class DispatcherObject : ITrackedElement
     /// <summary>
     /// Gets a value indicating whether a run has read this object before it was attached.
     /// </summary>
-    internal bool HasBeenReadUnattached { get; private set; }
-
-    /// <summary>
-    /// Gets a value indicating whether a visual that is not part of the same tree depends on this object.
-    /// </summary>
-    internal bool HasOutsideReaders => _outsideReaders != 0;
+    internal bool HasBeenReadUnattached { get; set; }
 
     /// <summary>
     /// Gets or sets a value indicating whether another value has been bound to one of this object.
@@ -147,49 +141,27 @@ public abstract class DispatcherObject : ITrackedElement
     }
 
     /// <summary>
-    /// Records that the run of the calling thread has read this object, which is not attached.
+    /// Makes this object belong to an app that depends on it without having it in its tree.
     /// </summary>
-    /// <param name="isReaderAttached">Whether the app of the calling thread follows that run, and thus this object.</param>
-    internal void AddReadUnattached(bool isReaderAttached)
+    /// <exception cref="InvalidOperationException">The object belongs to a running app on another thread.</exception>
+    internal void AcquireDispatcher(Dispatcher dispatcher)
     {
-        HasBeenReadUnattached = true;
-        if (isReaderAttached)
-        {
-            AcquireCurrentDispatcher();
-        }
-    }
-
-    /// <summary>
-    /// Records that a visual of the calling thread that is not part of the same tree depends on this object. The object belongs to
-    /// the app of that visual until <see cref="RemoveOutsideReader"/>, attached or not, so that no other thread changes it unnoticed.
-    /// </summary>
-    internal void AddOutsideReader()
-    {
-        _outsideReaders++;
-        AcquireCurrentDispatcher();
-    }
-
-    /// <summary>
-    /// Records that such a visual no longer depends on this object. After the last one, the object is free again when it is not attached.
-    /// </summary>
-    internal void RemoveOutsideReader()
-    {
-        // An item of a control always follows the control again.
-        var isFree = _followsOwnerVisual || this is not IVisualElement { App: not null };
-        if (--_outsideReaders == 0 && isFree && Dispatcher.Current.CurrentOwnership is { } ownership)
-        {
-            Interlocked.CompareExchange(ref _dispatcher, Unowned, ownership);
-        }
-    }
-
-    private void AcquireCurrentDispatcher()
-    {
-        var dispatcher = Dispatcher.Current;
-        if (dispatcher.IsRunning && !ReferenceEquals(_dispatcher, dispatcher.CurrentOwnership))
+        if (!ReferenceEquals(_dispatcher, dispatcher.CurrentOwnership))
         {
             // Forgets an app that has stopped, so that this one can take its place.
             _ = OwnerDispatcher;
             TryAcquireDispatcher(dispatcher);
+        }
+    }
+
+    /// <summary>
+    /// Frees this object from the app that it belongs to, unless it is attached. An item of a control follows the control again.
+    /// </summary>
+    internal void ReleaseDispatcher(Dispatcher dispatcher)
+    {
+        if (_followsOwnerVisual || this is not IVisualElement { App: not null })
+        {
+            Interlocked.CompareExchange(ref _dispatcher, Unowned, dispatcher.CurrentOwnership);
         }
     }
 

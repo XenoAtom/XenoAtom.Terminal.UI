@@ -263,6 +263,89 @@ public sealed class DispatcherOwnershipTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void RemovedElement_ReadByAnUpdateThatGoesOn_StillBelongsToTheApp(bool isAttached)
+    {
+        // The update takes the place of the only visual that depends on the source.
+        var source = new TextBlock("before");
+        var host = new VStack(new TextBlock(() => source.Text!));
+        if (isAttached)
+        {
+            host.Children.Add(source);
+        }
+
+        var isStarted = new State<bool>(false);
+        var isChanged = false;
+        var label = new TextBlock("none").Update(visual =>
+        {
+            if (!isStarted.Value)
+            {
+                return;
+            }
+
+            visual.Text = source.Text;
+            if (!isChanged)
+            {
+                isChanged = true;
+                host.Children.Clear();
+                TestThreads.Run(() => Assert.Throws<InvalidOperationException>(() => source.Text = "after"));
+            }
+        });
+        using var app = new LayoutTestApp(new VStack(label, host));
+
+        isStarted.Value = true;
+        app.Settle();
+
+        Assert.IsTrue(isChanged);
+        TestThreads.Run(() => Assert.Throws<InvalidOperationException>(() => source.Text = "after"));
+        source.Text = "after";
+        app.Settle();
+        Assert.AreEqual("after", app.Row(0));
+    }
+
+    [TestMethod]
+    public void ElementReadByAnUpdateThatRemovesItsVisual_IsFree()
+    {
+        var source = new TextBlock("before");
+        var host = new VStack();
+        host.Children.Add(new TextBlock("label").Update(label =>
+        {
+            _ = source.Text;
+            host.Children.Remove(label);
+        }));
+        using var app = new LayoutTestApp(host);
+        Assert.IsEmpty(host.Children);
+
+        TestThreads.Run(() => source.Text = "after");
+
+        Assert.AreEqual("after", source.Text);
+    }
+
+    [TestMethod]
+    public void RemovedElement_WithAPartThatHasMoved_IsFree()
+    {
+        var node = new TreeNode("child");
+        var first = new TreeView { Roots = { new TreeNode("first") { IsExpanded = true, Children = { node } } } };
+        var second = new TreeView { Roots = { new TreeNode("second") { IsExpanded = true } } };
+        var host = new VStack(first, second);
+        using var app = new LayoutTestApp(new VStack(new TextBlock(() => $"{node.IsExpanded}"), host));
+        first.Roots[0].Children.Remove(node);
+        second.Roots[0].Children.Add(node);
+        app.Settle();
+
+        host.Children.Clear();
+        app.Settle();
+
+        TestThreads.Run(() =>
+        {
+            Assert.Throws<InvalidOperationException>(() => new LayoutTestApp(second));
+            using var next = new LayoutTestApp(first);
+            Assert.Contains("first", next.Screen);
+        });
+    }
+
+    [TestMethod]
     [DataRow("node")]
     [DataRow("menu item")]
     public void RemovedElement_WithAPartReadByAnotherVisual_StillBelongsToTheApp(string part)
