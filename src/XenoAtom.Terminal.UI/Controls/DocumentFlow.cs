@@ -501,6 +501,10 @@ public sealed partial class DocumentFlow : Visual, IScrollable
         private const int MaxRecycledVisualsPerKey = 64;
         private const int MaxRecycledVisuals = 256;
 
+        // A scroll viewer arranges its content with and without the width of its scroll bar in every frame. A parent can measure the
+        // flow with one more width.
+        private const int MaxLayouts = 3;
+
         private readonly DocumentFlow _owner;
         private readonly ScrollModel _scroll;
         private readonly BindableList<Visual> _activeChildren;
@@ -509,16 +513,10 @@ public sealed partial class DocumentFlow : Visual, IScrollable
         private readonly List<long> _staleKeys;
         private readonly List<object> _staleReuseKeys;
         private readonly HashSet<object> _currentReuseKeys;
-        private readonly List<DocumentLayout> _documentLayouts;
 
-        private int[] _documentOffsets = Array.Empty<int>();
-        private int _layoutWidth = -1;
-        private int _layoutItemsVersion = -1;
-        private int _layoutItemSpacing = -1;
-        private Thickness _layoutDefaultPadding;
-        private bool _layoutCacheValid;
+        // The last layouts for different widths, the current one first.
+        private readonly List<FlowLayout> _layouts = [new FlowLayout()];
         private int _arrangeGeneration;
-        private int _extentHeight;
         private readonly Dictionary<int, int> _extentHeightsByWidth = new();
         private readonly LayoutTrigger _extentHeightChanged;
         private int _recycledVisualCount;
@@ -539,12 +537,13 @@ public sealed partial class DocumentFlow : Visual, IScrollable
             _staleKeys = new List<long>();
             _staleReuseKeys = new List<object>();
             _currentReuseKeys = new HashSet<object>();
-            _documentLayouts = new List<DocumentLayout>();
         }
 
         public ScrollModel Scroll => _scroll;
 
-        public int ExtentHeight => _extentHeight;
+        public int ExtentHeight => CurrentLayout.ExtentHeight;
+
+        private FlowLayout CurrentLayout => _layouts[0];
 
         public DocumentFlowRecyclePoolDiagnostics GetRecyclePoolDiagnostics()
         {
@@ -568,17 +567,17 @@ public sealed partial class DocumentFlow : Visual, IScrollable
 
         public int GetHeadHeight(int itemCount)
         {
-            if (itemCount <= 0 || _documentLayouts.Count == 0)
+            if (itemCount <= 0 || CurrentLayout.Documents.Count == 0)
             {
                 return 0;
             }
 
-            var maxCount = Math.Min(itemCount, _documentLayouts.Count);
+            var maxCount = Math.Min(itemCount, CurrentLayout.Documents.Count);
             var height = 0;
             for (var i = 0; i < maxCount; i++)
             {
-                height += _documentLayouts[i].TotalHeight;
-                if (i + 1 < _documentLayouts.Count)
+                height += CurrentLayout.Documents[i].TotalHeight;
+                if (i + 1 < CurrentLayout.Documents.Count)
                 {
                     height += Math.Max(0, _owner.ItemSpacing);
                 }
@@ -598,29 +597,29 @@ public sealed partial class DocumentFlow : Visual, IScrollable
             }
 
             EnsureLayouts(Math.Max(1, viewportWidth));
-            if ((uint)itemIndex >= (uint)_documentLayouts.Count || itemIndex + 1 >= _documentOffsets.Length)
+            if ((uint)itemIndex >= (uint)CurrentLayout.Documents.Count || itemIndex + 1 >= CurrentLayout.Offsets.Length)
             {
                 return false;
             }
 
-            top = _documentOffsets[itemIndex];
-            bottom = _documentOffsets[itemIndex + 1];
+            top = CurrentLayout.Offsets[itemIndex];
+            bottom = CurrentLayout.Offsets[itemIndex + 1];
             return true;
         }
 
         protected override SizeHints MeasureCore(in LayoutConstraints constraints)
         {
             var width = constraints.MaxWidth == LayoutConstants.Infinite ? LayoutConstants.MaxFinite : Math.Max(1, constraints.MaxWidth);
-            var previousExtentHeight = _extentHeight;
+            var previousExtentHeight = CurrentLayout.ExtentHeight;
             EnsureLayouts(width);
-            RefreshLayoutsForRealizedVisualSizeChanges(_owner._items, width, _owner.ItemSpacing, _owner.ItemPadding);
+            RefreshLayoutsForRealizedVisualSizeChanges();
             QueueFollowTailScrollIfExtentChanged(previousExtentHeight);
             _extentHeightChanged.Track();
-            _extentHeightsByWidth[width] = _extentHeight;
+            _extentHeightsByWidth[width] = CurrentLayout.ExtentHeight;
 
             var desired = constraints.Clamp(new Size(
                 Math.Max(1, width),
-                Math.Max(1, _extentHeight)));
+                Math.Max(1, CurrentLayout.ExtentHeight)));
 
             return SizeHints.Flex(
                 min: new Size(1, 1),
@@ -643,14 +642,14 @@ public sealed partial class DocumentFlow : Visual, IScrollable
             }
 
             var width = Math.Max(1, finalRect.Width);
-            var previousExtentHeight = _extentHeight;
+            var previousExtentHeight = CurrentLayout.ExtentHeight;
             EnsureLayouts(width);
-            _extentHeightsByWidth.TryAdd(width, _extentHeight);
-            RefreshLayoutsForRealizedVisualSizeChanges(_owner._items, width, _owner.ItemSpacing, _owner.ItemPadding);
+            _extentHeightsByWidth.TryAdd(width, CurrentLayout.ExtentHeight);
+            RefreshLayoutsForRealizedVisualSizeChanges();
             QueueFollowTailScrollIfExtentChanged(previousExtentHeight);
 
             _scroll.SetViewport(finalRect.Width, finalRect.Height);
-            _scroll.SetExtent(finalRect.Width, _extentHeight);
+            _scroll.SetExtent(finalRect.Width, CurrentLayout.ExtentHeight);
             _owner.TryApplyPendingScrollRequest();
 
             RealizeVisibleBlocks(finalRect);
@@ -658,9 +657,9 @@ public sealed partial class DocumentFlow : Visual, IScrollable
             // A realized block can have another height than the one measured before it was attached. Heights are compared for
             // one width only: a scroll viewer arranges its content with and without the width of its scroll bar, and wrapped
             // text has another height for each.
-            if (!_extentHeightsByWidth.TryGetValue(width, out var measuredHeight) || measuredHeight != _extentHeight)
+            if (!_extentHeightsByWidth.TryGetValue(width, out var measuredHeight) || measuredHeight != CurrentLayout.ExtentHeight)
             {
-                _extentHeightsByWidth[width] = _extentHeight;
+                _extentHeightsByWidth[width] = CurrentLayout.ExtentHeight;
                 _extentHeightChanged.Raise();
             }
         }
@@ -674,7 +673,7 @@ public sealed partial class DocumentFlow : Visual, IScrollable
             }
 
             EnsureLayouts(Math.Max(1, rect.Width));
-            if (_documentLayouts.Count == 0)
+            if (CurrentLayout.Documents.Count == 0)
             {
                 return;
             }
@@ -693,10 +692,10 @@ public sealed partial class DocumentFlow : Visual, IScrollable
 
             for (var docIndex = firstDocument; docIndex <= lastDocument; docIndex++)
             {
-                var layout = _documentLayouts[docIndex];
+                var layout = CurrentLayout.Documents[docIndex];
                 var item = _owner._items[docIndex];
 
-                var docTop = _documentOffsets[docIndex];
+                var docTop = CurrentLayout.Offsets[docIndex];
                 var docY = rect.Y + (docTop - _scroll.OffsetY);
                 var bubbleRect = ResolveBubbleRect(rect, item, layout.BubbleWidth, layout.TotalHeight, docY);
                 if (!buffer.ClipIntersects(bubbleRect))
@@ -719,39 +718,43 @@ public sealed partial class DocumentFlow : Visual, IScrollable
         private void EnsureLayouts(int viewportWidth)
         {
             viewportWidth = Math.Max(1, viewportWidth);
-            var items = _owner._items;
-            var itemsVersion = items.Version;
-            var itemSpacing = _owner.ItemSpacing;
-            var defaultPadding = _owner.ItemPadding;
-
-            var isContentUnchanged =
-                _layoutCacheValid &&
-                _layoutItemsVersion == itemsVersion &&
-                _layoutItemSpacing == itemSpacing &&
-                _layoutDefaultPadding == defaultPadding &&
-                !HasDocumentVersionChanges(items, _layoutWidth);
-            if (isContentUnchanged && _layoutWidth == viewportWidth)
+            var isContentUnchanged = IsUpToDate(CurrentLayout);
+            if (!isContentUnchanged || CurrentLayout.Width != viewportWidth)
             {
-                return;
+                ChangeCurrentLayout(viewportWidth, isContentUnchanged);
             }
+        }
 
+        private void ChangeCurrentLayout(int viewportWidth, bool isContentUnchanged)
+        {
             if (!isContentUnchanged || _extentHeightsByWidth.Count > 8)
             {
                 _extentHeightsByWidth.Clear();
             }
 
-            _layoutWidth = viewportWidth;
-            _layoutItemsVersion = itemsVersion;
-            _layoutItemSpacing = itemSpacing;
-            _layoutDefaultPadding = defaultPadding;
-            RecycleActiveBlocksNoLongerMatchingItems(items);
-            RebuildLayouts(items, viewportWidth, itemSpacing, defaultPadding);
-            _layoutCacheValid = true;
+            // A block that is realized can change its document, which is then laid out again for the current width only.
+            var layout = isContentUnchanged ? _layouts.Find(layout => layout.Width == viewportWidth) : null;
+            if (layout is null || !IsUpToDate(layout))
+            {
+                RecycleActiveBlocksNoLongerMatchingItems(_owner._items);
+                layout = BuildLayout(viewportWidth);
+            }
+
+            // The layouts of the previous content are of no use any more, and would keep its blocks alive.
+            _layouts.RemoveAll(other => !isContentUnchanged || other.Width == viewportWidth);
+            if (_layouts.Count == MaxLayouts)
+            {
+                _layouts.RemoveAt(MaxLayouts - 1);
+            }
+
+            _layouts.Insert(0, layout);
         }
 
-        private void RefreshLayoutsForRealizedVisualSizeChanges(BindableList<DocumentFlowItem> items, int viewportWidth, int itemSpacing, Thickness defaultPadding)
+        private void RefreshLayoutsForRealizedVisualSizeChanges()
         {
-            if (_activeBlocks.Count == 0 || _documentLayouts.Count == 0)
+            var items = _owner._items;
+            var flowLayout = CurrentLayout;
+            if (_activeBlocks.Count == 0 || flowLayout.Documents.Count == 0)
             {
                 return;
             }
@@ -764,19 +767,19 @@ public sealed partial class DocumentFlow : Visual, IScrollable
                 var documentIndex = (int)(pair.Key >> 32);
                 var blockIndex = (int)(pair.Key & 0xFFFFFFFF);
 
-                if ((uint)documentIndex >= (uint)_documentLayouts.Count)
+                if ((uint)documentIndex >= (uint)flowLayout.Documents.Count)
                 {
                     continue;
                 }
 
-                var layout = _documentLayouts[documentIndex];
+                var layout = flowLayout.Documents[documentIndex];
                 if ((uint)blockIndex >= (uint)layout.Blocks.Length)
                 {
                     continue;
                 }
 
                 var item = items[documentIndex];
-                var padding = item.Padding ?? defaultPadding;
+                var padding = item.Padding ?? flowLayout.DefaultPadding;
                 var innerWidth = Math.Max(1, layout.BubbleWidth - padding.Horizontal);
                 var active = pair.Value;
                 active.Visual.Measure(new LayoutConstraints(0, innerWidth, 0, LayoutConstants.Infinite));
@@ -800,23 +803,32 @@ public sealed partial class DocumentFlow : Visual, IScrollable
 
             foreach (var documentIndex in changedDocumentIndexes)
             {
-                _documentLayouts[documentIndex] = BuildDocumentLayout(items[documentIndex], documentIndex, viewportWidth, defaultPadding);
+                flowLayout.Documents[documentIndex] = BuildDocumentLayout(items[documentIndex], documentIndex, flowLayout.Width, flowLayout.DefaultPadding);
             }
 
-            RecomputeDocumentOffsetsFrom(firstChangedDocumentIndex, itemSpacing);
+            flowLayout.UpdateOffsets(firstChangedDocumentIndex);
         }
 
         private void QueueFollowTailScrollIfExtentChanged(int previousExtentHeight)
         {
-            if (_extentHeight != previousExtentHeight)
+            if (CurrentLayout.ExtentHeight != previousExtentHeight)
             {
                 _owner.QueueDeferredFollowTailScroll();
             }
         }
 
-        private bool HasDocumentVersionChanges(BindableList<DocumentFlowItem> items, int viewportWidth)
+        private bool IsUpToDate(FlowLayout layout)
         {
-            if (_documentLayouts.Count != items.Count)
+            var items = _owner._items;
+            return layout.ItemsVersion == items.Version &&
+                layout.ItemSpacing == _owner.ItemSpacing &&
+                layout.DefaultPadding == _owner.ItemPadding &&
+                !HasDocumentVersionChanges(items, layout);
+        }
+
+        private bool HasDocumentVersionChanges(BindableList<DocumentFlowItem> items, FlowLayout flowLayout)
+        {
+            if (flowLayout.Documents.Count != items.Count)
             {
                 return true;
             }
@@ -830,8 +842,8 @@ public sealed partial class DocumentFlow : Visual, IScrollable
                     return true;
                 }
 
-                var layout = _documentLayouts[index];
-                var bubbleWidth = ResolveBubbleWidth(item, viewportWidth);
+                var layout = flowLayout.Documents[index];
+                var bubbleWidth = ResolveBubbleWidth(item, flowLayout.Width);
                 if (layout.ContentVersion != content.Version || layout.BubbleWidth != bubbleWidth || layout.Blocks.Length != content.BlockCount)
                 {
                     return true;
@@ -854,29 +866,25 @@ public sealed partial class DocumentFlow : Visual, IScrollable
             return false;
         }
 
-        private void RebuildLayouts(BindableList<DocumentFlowItem> items, int viewportWidth, int itemSpacing, Thickness defaultPadding)
+        private FlowLayout BuildLayout(int viewportWidth)
         {
-            _documentLayouts.Clear();
+            var items = _owner._items;
+            var layout = new FlowLayout
+            {
+                Width = viewportWidth,
+                ItemsVersion = items.Version,
+                ItemSpacing = _owner.ItemSpacing,
+                DefaultPadding = _owner.ItemPadding,
+            };
+
             if (items.Count == 0)
             {
-                _documentOffsets = Array.Empty<int>();
-                _extentHeight = 0;
                 RecycleAllActiveBlocks();
                 ClearRecyclePool();
-                return;
+                return layout;
             }
 
             _currentReuseKeys.Clear();
-
-            if (_documentOffsets.Length != items.Count + 1)
-            {
-                _documentOffsets = new int[items.Count + 1];
-            }
-
-            var spacing = Math.Max(0, itemSpacing);
-            _documentOffsets[0] = 0;
-
-            var runningOffset = 0;
             for (var docIndex = 0; docIndex < items.Count; docIndex++)
             {
                 var item = items[docIndex];
@@ -885,51 +893,13 @@ public sealed partial class DocumentFlow : Visual, IScrollable
                     throw new InvalidOperationException("DocumentFlowItem.Content cannot be null.");
                 }
 
-                var layout = BuildDocumentLayout(item, docIndex, viewportWidth, defaultPadding, _currentReuseKeys);
-                _documentLayouts.Add(layout);
-
-                runningOffset += layout.TotalHeight;
-                if (docIndex + 1 < items.Count)
-                {
-                    runningOffset += spacing;
-                }
-
-                _documentOffsets[docIndex + 1] = runningOffset;
+                layout.Documents.Add(BuildDocumentLayout(item, docIndex, viewportWidth, layout.DefaultPadding, _currentReuseKeys));
             }
 
-            _extentHeight = Math.Max(0, runningOffset);
+            layout.UpdateOffsets(0);
             PruneRecyclePool(_currentReuseKeys);
             _currentReuseKeys.Clear();
-        }
-
-        private void RecomputeDocumentOffsetsFrom(int documentIndex, int itemSpacing)
-        {
-            if (_documentLayouts.Count == 0)
-            {
-                _extentHeight = 0;
-                return;
-            }
-
-            var spacing = Math.Max(0, itemSpacing);
-            if (documentIndex <= 0)
-            {
-                documentIndex = 0;
-                _documentOffsets[0] = 0;
-            }
-
-            var runningOffset = _documentOffsets[documentIndex];
-            for (var index = documentIndex; index < _documentLayouts.Count; index++)
-            {
-                runningOffset += _documentLayouts[index].TotalHeight;
-                if (index + 1 < _documentLayouts.Count)
-                {
-                    runningOffset += spacing;
-                }
-
-                _documentOffsets[index + 1] = runningOffset;
-            }
-
-            _extentHeight = Math.Max(0, runningOffset);
+            return layout;
         }
 
         private DocumentLayout BuildDocumentLayout(
@@ -1002,7 +972,7 @@ public sealed partial class DocumentFlow : Visual, IScrollable
 
         private void RealizeVisibleBlocks(in Rectangle rect)
         {
-            if (_documentLayouts.Count == 0)
+            if (CurrentLayout.Documents.Count == 0)
             {
                 RecycleAllActiveBlocks();
                 return;
@@ -1025,11 +995,11 @@ public sealed partial class DocumentFlow : Visual, IScrollable
 
             for (var docIndex = firstDocument; docIndex <= lastDocument; docIndex++)
             {
-                var layout = _documentLayouts[docIndex];
+                var layout = CurrentLayout.Documents[docIndex];
                 var item = _owner._items[docIndex];
                 var padding = item.Padding ?? _owner.ItemPadding;
 
-                var docTop = _documentOffsets[docIndex];
+                var docTop = CurrentLayout.Offsets[docIndex];
                 var docY = rect.Y + (docTop - _scroll.OffsetY);
                 var bubbleRect = ResolveBubbleRect(rect, item, layout.BubbleWidth, layout.TotalHeight, docY);
 
@@ -1119,15 +1089,15 @@ public sealed partial class DocumentFlow : Visual, IScrollable
 
         private void RefreshLayoutForRealizedVisualSizeChange(int documentIndex, int viewportWidth)
         {
-            if ((uint)documentIndex >= (uint)_documentLayouts.Count || (uint)documentIndex >= (uint)_owner._items.Count)
+            if ((uint)documentIndex >= (uint)CurrentLayout.Documents.Count || (uint)documentIndex >= (uint)_owner._items.Count)
             {
                 return;
             }
 
-            var previousExtentHeight = _extentHeight;
-            _documentLayouts[documentIndex] = BuildDocumentLayout(_owner._items[documentIndex], documentIndex, viewportWidth, _owner.ItemPadding);
-            RecomputeDocumentOffsetsFrom(documentIndex, _owner.ItemSpacing);
-            _scroll.SetExtent(viewportWidth, _extentHeight);
+            var previousExtentHeight = CurrentLayout.ExtentHeight;
+            CurrentLayout.Documents[documentIndex] = BuildDocumentLayout(_owner._items[documentIndex], documentIndex, viewportWidth, _owner.ItemPadding);
+            CurrentLayout.UpdateOffsets(documentIndex);
+            _scroll.SetExtent(viewportWidth, CurrentLayout.ExtentHeight);
             QueueFollowTailScrollIfExtentChanged(previousExtentHeight);
             _owner.TryApplyPendingScrollRequest();
         }
@@ -1415,7 +1385,7 @@ public sealed partial class DocumentFlow : Visual, IScrollable
 
         private int FindDocumentForRow(int row)
         {
-            var count = _documentLayouts.Count;
+            var count = CurrentLayout.Documents.Count;
             if (count == 0)
             {
                 return -1;
@@ -1426,7 +1396,7 @@ public sealed partial class DocumentFlow : Visual, IScrollable
                 return 0;
             }
 
-            if (row >= _documentOffsets[count])
+            if (row >= CurrentLayout.Offsets[count])
             {
                 return count - 1;
             }
@@ -1436,7 +1406,7 @@ public sealed partial class DocumentFlow : Visual, IScrollable
             while (lo < hi)
             {
                 var mid = (lo + hi) >> 1;
-                if (_documentOffsets[mid] <= row)
+                if (CurrentLayout.Offsets[mid] <= row)
                 {
                     lo = mid + 1;
                 }
@@ -1585,6 +1555,54 @@ public sealed partial class DocumentFlow : Visual, IScrollable
             public int BlockVersion { get; set; }
 
             public int Generation { get; set; }
+        }
+
+        /// <summary>
+        /// The heights and the positions of all documents for one width.
+        /// </summary>
+        private sealed class FlowLayout
+        {
+            public int Width { get; init; }
+
+            public int ItemsVersion { get; init; }
+
+            public int ItemSpacing { get; init; }
+
+            public Thickness DefaultPadding { get; init; }
+
+            public List<DocumentLayout> Documents { get; } = [];
+
+            /// <summary>Gets the first row of each document, and the end of the last one.</summary>
+            public int[] Offsets { get; private set; } = [];
+
+            public int ExtentHeight { get; private set; }
+
+            /// <summary>
+            /// Computes the positions again after the heights of a document and of any that follow it have changed.
+            /// </summary>
+            public void UpdateOffsets(int firstChangedDocument)
+            {
+                if (Offsets.Length != Documents.Count + 1)
+                {
+                    Offsets = new int[Documents.Count + 1];
+                    firstChangedDocument = 0;
+                }
+
+                var spacing = Math.Max(0, ItemSpacing);
+                var offset = Offsets[firstChangedDocument];
+                for (var index = firstChangedDocument; index < Documents.Count; index++)
+                {
+                    offset += Documents[index].TotalHeight;
+                    if (index + 1 < Documents.Count)
+                    {
+                        offset += spacing;
+                    }
+
+                    Offsets[index + 1] = offset;
+                }
+
+                ExtentHeight = Math.Max(0, offset);
+            }
         }
 
         private sealed class DocumentLayout

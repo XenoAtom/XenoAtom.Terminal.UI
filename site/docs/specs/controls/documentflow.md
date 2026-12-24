@@ -499,9 +499,11 @@ Append-only enables incremental updates:
 
 - append a document → layout its blocks once → append heights to prefix sums.
 
-On viewport width changes (e.g. terminal resize):
+On viewport width changes:
 
-- invalidate cached layouts and recompute heights/prefix sums.
+- keep the layouts of the last three widths, as long as the content does not change. The scroll viewer arranges its content
+  with and without the width of its scroll bar in every frame, and a parent can measure the flow with one more width.
+- compute the heights/prefix sums for any other width (e.g. terminal resize).
   This is an O(N) operation, but resizes are rare; correctness and scroll stability are more important than incremental
   width-change updates in v1.
 

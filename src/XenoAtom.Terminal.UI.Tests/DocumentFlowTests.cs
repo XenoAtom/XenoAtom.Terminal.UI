@@ -860,6 +860,49 @@ public sealed class DocumentFlowTests
     }
 
     [TestMethod]
+    public void DocumentFlow_Scroll_Measures_No_Hidden_Block()
+    {
+        // Because of its scroll bar, the flow is arranged with two widths in every frame.
+        var measures = 0;
+        var flow = new DocumentFlow { ItemPadding = Thickness.Zero, ItemSpacing = 0, FollowTail = false };
+        for (var i = 0; i < 200; i++)
+        {
+            flow.Items.Add(new DocumentFlowItem { Content = new FlowDocument().Add(new ProbeBlock($"Entry {i:000}", () => measures++)) });
+        }
+
+        using var app = new LayoutTestApp(flow, 40, 8);
+        measures = 0;
+        flow.Scroll.ScrollBy(0, 1);
+        app.Settle();
+
+        Assert.StartsWith("Entry 001", app.Row(0));
+        Assert.IsLessThanOrEqualTo(20, measures, "Only the blocks that come into view are measured.");
+    }
+
+    [TestMethod]
+    public void DocumentFlow_Block_That_Changes_Its_Document_Is_Laid_Out_For_Both_Widths()
+    {
+        // The flow is arranged with 40 columns, then beside its scroll bar. The block changes the document in the first case, where
+        // it also gets another height.
+        var flow = new DocumentFlow { ItemPadding = Thickness.Zero, ItemSpacing = 0, FollowTail = false };
+        for (var i = 0; i < 20; i++)
+        {
+            flow.Items.Add(new DocumentFlowItem { Content = new FlowDocument().AddParagraph($"Entry {i:00}") });
+        }
+
+        var document = new FlowDocument();
+        document.Add(new AttachedActionVisual(() => document.AddParagraph("next")) { AttachedHeightIn40Columns = 2 });
+        flow.Items.Add(new DocumentFlowItem { Content = document });
+
+        using var app = new LayoutTestApp(flow, 40, 8);
+        flow.ScrollToTail();
+        app.Settle();
+
+        Assert.AreEqual(22, flow.Scroll.ExtentHeight);
+        Assert.StartsWith("next", app.Row(7));
+    }
+
+    [TestMethod]
     public void DocumentFlow_Selection_IsExclusive_Across_Paragraph_Blocks()
     {
         var flow = new DocumentFlow
@@ -1024,16 +1067,9 @@ public sealed class DocumentFlowTests
         driver.Tick();
     }
 
-    private sealed class ProbeBlock : DocumentFlowBlock
+    private sealed class ProbeBlock(string text, Action? onMeasure = null) : DocumentFlowBlock
     {
-        private readonly string _text;
-
-        public ProbeBlock(string text)
-        {
-            _text = text;
-        }
-
-        public override Visual CreateVisual() => new ProbeVisual(_text);
+        public override Visual CreateVisual() => new ProbeVisual(text, onMeasure: onMeasure);
     }
 
     private sealed class CollectibleBlock : DocumentFlowBlock
@@ -1076,16 +1112,19 @@ public sealed class DocumentFlowTests
     {
         private readonly string _text;
         private readonly int _height;
+        private readonly Action? _onMeasure;
 
-        public ProbeVisual(string text, int height = 1)
+        public ProbeVisual(string text, int height = 1, Action? onMeasure = null)
         {
             _text = text;
             _height = Math.Max(1, height);
+            _onMeasure = onMeasure;
             HorizontalAlignment = Align.Stretch;
         }
 
         protected override SizeHints MeasureCore(in LayoutConstraints constraints)
         {
+            _onMeasure?.Invoke();
             var width = Math.Max(1, Math.Min(constraints.MaxWidth, TerminalTextUtility.GetWidth(_text.AsSpan())));
             return SizeHints.Fixed(new Size(width, _height));
         }
@@ -1115,6 +1154,8 @@ public sealed class DocumentFlowTests
     {
         private Action? _action = action;
 
+        public int AttachedHeightIn40Columns { get; init; } = 1;
+
         protected override void OnAttachedToApp(TerminalApp app)
         {
             var run = _action;
@@ -1122,7 +1163,8 @@ public sealed class DocumentFlowTests
             run?.Invoke();
         }
 
-        protected override SizeHints MeasureCore(in LayoutConstraints constraints) => SizeHints.Fixed(new Size(1, 1));
+        protected override SizeHints MeasureCore(in LayoutConstraints constraints)
+            => SizeHints.Fixed(new Size(1, Parent is not null && constraints.MaxWidth == 40 ? AttachedHeightIn40Columns : 1));
     }
 
     private sealed class AttachmentSensitiveHeightVisual : Visual
