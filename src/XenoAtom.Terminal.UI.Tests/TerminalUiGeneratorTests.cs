@@ -256,6 +256,77 @@ public sealed class TerminalUiGeneratorTests
                               }
                               """;
 
+        var accessors = CompileWithGenerator(source).GetType("Demo.MyControl+Accessor", throwOnError: true)!;
+        Assert.IsTrue(GetAccessor("Offset").AllowReadThenWrite);
+        Assert.IsFalse(GetAccessor("Count").AllowReadThenWrite);
+        Assert.IsTrue(GetAccessor("Child").AllowReadThenWrite, "A child that a run replaces is laid out again.");
+        Assert.IsFalse(GetAccessor("Target").AllowReadThenWrite);
+
+        BindingAccessor GetAccessor(string name) => (BindingAccessor)accessors.GetProperty(name)!.GetValue(null)!;
+    }
+
+    [TestMethod]
+    public void Generates_Code_For_A_Type_With_Bindable_And_Fluent_Properties()
+    {
+        const string source = """
+                              using XenoAtom.Terminal.UI;
+
+                              namespace Demo;
+
+                              public partial class MyModel
+                              {
+                                  [Bindable]
+                                  public partial int Count { get; set; }
+
+                                  [Fluent]
+                                  public string? Label { get; set; }
+
+                                  public static MyModel Create() => new MyModel().Count(2).Label("two");
+                              }
+                              """;
+
+        dynamic model = CompileWithGenerator(source).GetType("Demo.MyModel", throwOnError: true)!.GetMethod("Create")!.Invoke(null, null)!;
+        Assert.AreEqual(2, (int)model.Count);
+        Assert.AreEqual("two", (string)model.Label);
+    }
+
+    [TestMethod]
+    public void Generates_Code_For_Types_In_The_Global_Namespace()
+    {
+        const string source = """
+                              using XenoAtom.Terminal.UI;
+
+                              public partial class MyControl : Visual
+                              {
+                                  [Bindable]
+                                  public partial int Count { get; set; }
+
+                                  [Fluent]
+                                  public string? Label { get; set; }
+
+                                  [RoutedEvent(RoutingStrategy.Bubble)]
+                                  protected virtual void OnPressed(PressedEventArgs e)
+                                  {
+                                  }
+                              }
+
+                              public sealed class PressedEventArgs : RoutedEventArgs
+                              {
+                              }
+
+                              public static class Usage
+                              {
+                                  public static MyControl Create() => new MyControl().Count(2).Label("two").Pressed(() => { });
+                              }
+                              """;
+
+        dynamic control = CompileWithGenerator(source).GetType("Usage", throwOnError: true)!.GetMethod("Create")!.Invoke(null, null)!;
+        Assert.AreEqual(2, (int)control.Count);
+        Assert.AreEqual("two", (string)control.Label);
+    }
+
+    private static System.Reflection.Assembly CompileWithGenerator(string source)
+    {
         var parseOptions = CSharpParseOptions.Default.WithLanguageVersion(LanguageVersion.Preview);
         GeneratorDriver driver = CSharpGeneratorDriver.Create([new TerminalUiGenerator().AsSourceGenerator()], parseOptions: parseOptions);
         driver.RunGeneratorsAndUpdateCompilation(CreateCompilation(source, parseOptions), out var outputCompilation, out _);
@@ -263,13 +334,7 @@ public sealed class TerminalUiGeneratorTests
         using var assembly = new MemoryStream();
         var result = outputCompilation.Emit(assembly);
         Assert.IsTrue(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
-        var accessors = System.Reflection.Assembly.Load(assembly.ToArray()).GetType("Demo.MyControl+Accessor", throwOnError: true)!;
-        Assert.IsTrue(GetAccessor("Offset").AllowReadThenWrite);
-        Assert.IsFalse(GetAccessor("Count").AllowReadThenWrite);
-        Assert.IsTrue(GetAccessor("Child").AllowReadThenWrite, "A child that a run replaces is laid out again.");
-        Assert.IsFalse(GetAccessor("Target").AllowReadThenWrite);
-
-        BindingAccessor GetAccessor(string name) => (BindingAccessor)accessors.GetProperty(name)!.GetValue(null)!;
+        return System.Reflection.Assembly.Load(assembly.ToArray());
     }
 
     internal static CSharpCompilation CreateCompilation(string source, CSharpParseOptions parseOptions)
