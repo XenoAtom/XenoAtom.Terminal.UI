@@ -2421,7 +2421,15 @@ public sealed partial class DataGridControl : Visual, IScrollable, ISelectionOwn
         _lastFilterHash = next;
 
         // Outside of this layout: the view tells its listeners, which may be code of the user. This grid is one of them.
-        BindingManager.Current.RunAfterTracking(() => filterable.SetFilters(filters));
+        // Someone else may take the view from this grid, or filter it, until then.
+        var previousFilters = filterable.Filters.ToArray();
+        BindingManager.Current.RunAfterTracking(() =>
+        {
+            if (ReferenceEquals(View, filterable) && filterable.Filters.SequenceEqual(previousFilters))
+            {
+                filterable.SetFilters(filters);
+            }
+        });
     }
 
     private void EnsureCellVisuals(IDataGridViewSnapshot snapshot, Rectangle rect, int headerHeight, int filterHeight, int frozenRows, int frozenColumns)

@@ -718,6 +718,28 @@ public sealed class LayoutSettleTests
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
+    public void ViewFilteredInTheLayoutOfAGrid_KeepsItsFilter(bool isTakenFromTheGrid)
+    {
+        using var view = new DataGridDocumentView(CreateDocument(50));
+        var grid = new DataGridControl { View = view, FilterRowVisible = true };
+        using (BindingManager.Current.StartTracking())
+        {
+            // The grid applies its empty filter row after the layout.
+            grid.Measure(new Size(20, 7));
+            if (isTakenFromTheGrid)
+            {
+                grid.View = null;
+            }
+
+            view.SetFilters([new DataGridFilterDescription("value", "row 04")]);
+        }
+
+        Assert.AreEqual(10, view.CurrentSnapshot.RowCount);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
     public void BlockMeasuredByAScrollToItsItem_StillFollowsItsText(bool computed)
     {
         var text = new State<string>("before");
