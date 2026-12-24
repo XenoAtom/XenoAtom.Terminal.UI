@@ -281,7 +281,8 @@ public sealed partial class MaskedInput : TextEditorBase
         }
 
         EnsureTemplateParsed();
-        _ = Template;
+
+        // The document that is drawn follows the value.
         _ = Value;
 
         var isFocused = HasFocus;

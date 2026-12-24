@@ -34,11 +34,7 @@ public sealed partial class CommandPalette : Visual
     private Visual? _focusContext;
     private bool _hostGeometryInitialized;
 
-    // Used to force measure/arrange updates when the search box document changes.
-    // QueryText is bindable, but the editor still mutates through a TextDocument, so we expose a bindable stamp
-    // that participates in dependency tracking for live filtering/layout updates.
-    [Bindable]
-    internal partial int ResultsVersion { get; set; }
+    private readonly LayoutTrigger _resultsInvalidated = new("Results");
 
     /// <summary>
     /// Initializes a new instance of the <see cref="CommandPalette"/> class.
@@ -193,6 +189,7 @@ public sealed partial class CommandPalette : Visual
     /// <inheritdoc />
     protected override SizeHints MeasureCore(in LayoutConstraints constraints)
     {
+        _resultsInvalidated.Track();
         EnsureResultsUpToDate();
         return _content.Measure(constraints);
     }
@@ -232,6 +229,8 @@ public sealed partial class CommandPalette : Visual
             return;
         }
 
+        // An update that sets the query must not depend on the search box and the results, which this changes.
+        using var _ = BindingManager.Current.SuppressReadTracking();
         SyncSearchBoxFromQueryText(value ?? string.Empty);
         InvalidateResults();
         EnsureResultsUpToDate();
@@ -242,13 +241,11 @@ public sealed partial class CommandPalette : Visual
         _lastCommandStamp = int.MinValue;
         _lastQuery = string.Empty;
         _lastFocusContext = null;
-        ResultsVersion++;
+        _resultsInvalidated.Raise();
     }
 
     private void EnsureResultsUpToDate()
     {
-        _ = ResultsVersion;
-
         var app = App ?? _hostDialog?.App;
         if (app is null)
         {

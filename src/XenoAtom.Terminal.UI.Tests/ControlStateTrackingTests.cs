@@ -175,6 +175,41 @@ public sealed class ControlStateTrackingTests
         Assert.AreEqual(2, log.Count);
     }
 
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void QueryOfACommandPalette_CanBeSetByAnUpdate(bool isComputedProperty)
+    {
+        var query = new State<string?>("Al");
+        var palette = new CommandPalette();
+        foreach (var name in new[] { "Alpha", "Beta" })
+        {
+            palette.AddCommand(new Command { Id = name, LabelMarkup = name, Presentation = CommandPresentation.CommandPalette, Execute = _ => { } });
+        }
+
+        if (isComputedProperty)
+        {
+            palette.QueryText(() => query.Value);
+        }
+        else
+        {
+            palette.Update(p => p.QueryText = query.Value);
+        }
+
+        using var app = new LayoutTestApp(palette);
+        StringAssert.Contains(app.Screen, "Alpha");
+        Assert.IsFalse(app.Screen.Contains("Beta"), app.Screen);
+
+        query.Value = "Be";
+        app.Settle();
+        StringAssert.Contains(app.Screen, "Beta");
+        Assert.IsFalse(app.Screen.Contains("Alpha"), app.Screen);
+
+        app.Driver.Backend.PushEvent(new TerminalTextEvent { Text = "x" });
+        app.Settle();
+        Assert.AreEqual("Bex", palette.QueryText, "The update does not take back what the user types.");
+    }
+
     private static string GetText(string row) => string.Concat(row.Where(static c => c == ' ' || char.IsAsciiLetterOrDigit(c))).Trim();
 
     private static LogControl CreateLog(params string[] lines)

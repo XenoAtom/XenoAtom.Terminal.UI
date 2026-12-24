@@ -71,14 +71,16 @@ state you read while constructing the subtree is recorded as a dependency of tha
 to that same state as part of normal UI operations, it will trigger the `ComputedVisual` to rebuild, re-running the
 factory and potentially reinitializing the subtree (often resulting in surprising “reset” behavior).
 
-To support this, `BindingManager` exposes two scoped suppression helpers:
+To read one value without a dependency, use `Peek()` on its `State<T>` or `Binding<T>`
+(see [Reading without a dependency](#reading-without-a-dependency)). For a block of code, `BindingManager` has two scopes:
 
-- `BindingManager.Current.SuppressReadTracking()` - disables dependency recording for bindable reads in the scope.
-- `BindingManager.Current.SuppressWriteTracking()` - suppresses write notifications (`ValueChanged`) in the scope.
-- `BindingManager.Current.RunAfterTracking(action)` - runs `action` immediately when no tracking scope is active, or defers it until the outermost tracking scope completes.
+- `BindingManager.Current.SuppressReadTracking()` records no dependency for the bindable reads in the scope.
+- `BindingManager.Current.SuppressWriteTracking()` does not tell the visuals about the writes in the scope. Values that are bound to
+  what is written still follow it.
 
 > [!IMPORTANT]
-> Suppression affects **all** bindable reads/writes within the scope. Keep the scope small and always use `using` so tracking is restored.
+> A scope affects **all** bindable reads or writes within it, those of the controls you call included. Keep it small and always use
+> `using` so that tracking is restored.
 
 `BindingManager.Current` is the binding manager of the calling thread: each thread has its own, so tracking scopes,
 suppression scopes, `RunAfterTracking`, `ValueChanged` and `EnableDependencyLoopCheck` only apply to the thread they are used on
@@ -98,13 +100,8 @@ var view = new ComputedVisual(() =>
     var currentMode = mode.Value;
 
     // Untracked: reading/updating telemetry should not rebuild this ComputedVisual.
-    int snapshot;
-    using (BindingManager.Current.SuppressReadTracking())
-    using (BindingManager.Current.SuppressWriteTracking())
-    {
-        snapshot = telemetry.Value;
-        telemetry.Value = snapshot + 1;
-    }
+    var snapshot = telemetry.Peek();
+    telemetry.Value = snapshot + 1;
 
     return new TextBlock($"Mode: {currentMode} (telemetry={snapshot})");
 });
@@ -112,9 +109,9 @@ var view = new ComputedVisual(() =>
 
 Notes:
 
-- `SuppressReadTracking` is useful for reading state that you intentionally do not want to become a dependency.
-- `SuppressWriteTracking` is for *internal bookkeeping* updates where you do not want to trigger invalidation.
-  Avoid suppressing writes for user-visible state that other visuals should react to.
+- `SuppressReadTracking` is for calling code that reads many values, such as a method of a control.
+- `SuppressWriteTracking` leaves on the screen what was computed from the old value. Do not use it to avoid an exception:
+  see [The “read then write” rule](#the-read-then-write-rule).
 - `RunAfterTracking` is useful when an operation must not happen during layout/render/input tracking itself
   (for example, dispatching a routed event or synchronizing derived state after clamping with local variables).
 
@@ -315,6 +312,33 @@ viewer.VerticalOffset = viewer.Bind.VerticalOffset.Peek() + 1;
 ```
 
 A run that shows the value has to read the property, otherwise it is not updated when the value changes.
+
+### A change that no property holds
+
+A control can keep state that is not a bindable property, such as a cache or a list of matches. Give it a `LayoutTrigger`: call
+`Track()` where the state is used, and `Raise()` where it changes. Everything that has tracked the trigger runs again.
+
+```csharp
+private readonly LayoutTrigger _matchesChanged = new();
+
+public int MatchCount
+{
+    get
+    {
+        _matchesChanged.Track();
+        return _matches.Count;
+    }
+}
+
+public void Search(string text)
+{
+    RebuildMatches(text);
+    _matchesChanged.Raise();
+}
+```
+
+There is no need for a bindable version number that is incremented by hand. Incrementing one in a tracked run reads it and then writes
+it, which throws.
 
 ## Custom controls (user code)
 

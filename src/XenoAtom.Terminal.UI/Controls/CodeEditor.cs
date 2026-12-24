@@ -474,7 +474,7 @@ public sealed partial class CodeEditor : TextEditorBase, ITextEditorLineExtraRow
     private int _cachedHighlightVisibleLineCount = -1;
     private int _cachedFirstVisibleLineIndex = -1;
     private int _cachedLastVisibleLineIndex = -1;
-    private int _cachedSyntaxVisualVersion = -1;
+    private readonly LayoutTrigger _syntaxStateChanged = new("SyntaxState");
     private SearchQuery _cachedSearchQuery;
     private int _cachedSearchActiveMatchIndex = -1;
     private int _cachedSearchMatchCount = -1;
@@ -704,9 +704,6 @@ public sealed partial class CodeEditor : TextEditorBase, ITextEditorLineExtraRow
     /// </summary>
     [Bindable(NoVisualAttach = true)]
     public partial CodeEditorSyntaxHighlighter? SyntaxHighlighter { get; set; }
-
-    [Bindable]
-    private partial int SyntaxVisualVersion { get; set; }
 
     /// <summary>
     /// Gets the current caret line using a one-based line number suitable for display in editor status bars.
@@ -1720,7 +1717,7 @@ public sealed partial class CodeEditor : TextEditorBase, ITextEditorLineExtraRow
         var selectionStart = SelectionStart;
         var selectionLength = SelectionLength;
         var searchState = GetSearchState();
-        var syntaxVisualVersion = SyntaxVisualVersion;
+        _syntaxStateChanged.Track();
         var dependsOnCaretOrSelection = highlighter is not null || syntaxHighlighter?.DependsOnCaretOrSelection != false;
         var syntaxCompatibilityStamp = syntaxHighlighter?.GetCompatibilityStamp(theme) ?? 0;
         var renderableSyntaxState = GetRenderableSyntaxState(version, syntaxHighlighter, syntaxCompatibilityStamp);
@@ -1729,7 +1726,6 @@ public sealed partial class CodeEditor : TextEditorBase, ITextEditorLineExtraRow
         var themeChanged = !ReferenceEquals(_cachedHighlightTheme, theme);
         var highlighterChanged = !Equals(_cachedHighlighter, highlighter);
         var syntaxHighlighterChanged = !ReferenceEquals(_cachedSyntaxHighlighter, syntaxHighlighter);
-        var syntaxVisualChanged = _cachedSyntaxVisualVersion != syntaxVisualVersion;
         var caretChanged = dependsOnCaretOrSelection && _cachedHighlightCaretIndex != caretIndex;
         var selectionStartChanged = dependsOnCaretOrSelection && _cachedHighlightSelectionStart != selectionStart;
         var selectionLengthChanged = dependsOnCaretOrSelection && _cachedHighlightSelectionLength != selectionLength;
@@ -1740,7 +1736,6 @@ public sealed partial class CodeEditor : TextEditorBase, ITextEditorLineExtraRow
             || themeChanged
             || highlighterChanged
             || syntaxHighlighterChanged
-            || syntaxVisualChanged
             || caretChanged
             || selectionStartChanged
             || selectionLengthChanged
@@ -1761,7 +1756,6 @@ public sealed partial class CodeEditor : TextEditorBase, ITextEditorLineExtraRow
             _cachedHighlightTheme = theme;
             _cachedHighlighter = highlighter;
             _cachedSyntaxHighlighter = syntaxHighlighter;
-            _cachedSyntaxVisualVersion = syntaxVisualVersion;
             _cachedHighlightCaretIndex = caretIndex;
             _cachedHighlightSelectionStart = selectionStart;
             _cachedHighlightSelectionLength = selectionLength;
@@ -1772,7 +1766,6 @@ public sealed partial class CodeEditor : TextEditorBase, ITextEditorLineExtraRow
                 && !themeChanged
                 && !highlighterChanged
                 && !syntaxHighlighterChanged
-                && !syntaxVisualChanged
                 && !caretChanged
                 && !selectionStartChanged
                 && !selectionLengthChanged
@@ -2580,7 +2573,6 @@ public sealed partial class CodeEditor : TextEditorBase, ITextEditorLineExtraRow
         _cachedHighlightTheme = null;
         _cachedHighlighter = null;
         _cachedSyntaxHighlighter = null;
-        _cachedSyntaxVisualVersion = -1;
         _cachedHighlightScrollOffsetY = -1;
         _cachedHighlightVisibleLineCount = -1;
         _cachedFirstVisibleLineIndex = -1;
@@ -2599,10 +2591,7 @@ public sealed partial class CodeEditor : TextEditorBase, ITextEditorLineExtraRow
     private void NotifySyntaxVisualStateChanged()
     {
         InvalidateHighlightCache();
-        BindingManager.Current.RunAfterTracking(() =>
-        {
-            SyntaxVisualVersion++;
-        });
+        _syntaxStateChanged.Raise();
     }
 
     private CodeEditorSyntaxState? GetRenderableSyntaxState(int snapshotVersion, CodeEditorSyntaxHighlighter? syntaxHighlighter, long compatibilityStamp)

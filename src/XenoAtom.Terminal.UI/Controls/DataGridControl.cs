@@ -144,7 +144,9 @@ public sealed partial class DataGridControl : Visual, IScrollable, ISelectionOwn
     private int _rowHeightCacheWidthsKey = int.MinValue;
     private long _rowHeightCacheTotalHeight;
     private int _measuredRowsHeight = -1;
-    private int _rowHeightsChangeCount;
+    private readonly LayoutTrigger _rowHeightsChanged = new("RowHeights");
+    private readonly LayoutTrigger _columnWidthsChanged = new("ColumnWidths");
+    private readonly LayoutTrigger _activeMatchChanged = new("ActiveMatch");
     private readonly List<PendingCellLayout> _pendingCellLayouts = new(16);
 
     private bool _ensureCurrentCellVisible;
@@ -165,7 +167,6 @@ public sealed partial class DataGridControl : Visual, IScrollable, ISelectionOwn
     private int _resizeStartUiX;
     private int _resizeStartWidth;
 
-    private int _columnWidthVersionCounter;
 
     [Bindable]
     private partial int HoveredResizeColumnIndex { get; set; }
@@ -682,20 +683,8 @@ public sealed partial class DataGridControl : Visual, IScrollable, ISelectionOwn
     [Bindable]
     private partial int MeasuredContentWidth { get; set; }
 
-    /// <summary>
-    /// Bumped by arrange when the discovered row heights no longer match the rows height used by the last measure.
-    /// </summary>
-    [Bindable]
-    private partial int RowHeightsVersion { get; set; }
-
     [Bindable]
     private partial bool IsTableSelected { get; set; }
-
-    [Bindable]
-    private partial int ActiveMatchVersion { get; set; }
-
-    [Bindable]
-    private partial int ColumnWidthVersion { get; set; }
 
     partial void OnFrozenRowsChanging(ref int value) => ArgumentOutOfRangeException.ThrowIfNegative(value);
     partial void OnFrozenColumnsChanging(ref int value) => ArgumentOutOfRangeException.ThrowIfNegative(value);
@@ -939,8 +928,8 @@ public sealed partial class DataGridControl : Visual, IScrollable, ISelectionOwn
     /// <inheritdoc />
     protected override SizeHints MeasureCore(in LayoutConstraints constraints)
     {
-        _ = ColumnWidthVersion;
-        _ = RowHeightsVersion;
+        _columnWidthsChanged.Track();
+        _rowHeightsChanged.Track();
 
         var snapshot = GetSnapshot();
         if (snapshot is null)
@@ -992,9 +981,7 @@ public sealed partial class DataGridControl : Visual, IScrollable, ISelectionOwn
         var rect = finalRect;
 
         _ = MeasuredContentWidth;
-        _ = ColumnWidthVersion;
-        _ = ShowRowAnchor;
-        _ = RowAnchorWidth;
+        _columnWidthsChanged.Track();
         _ = CurrentCell;
         _ = SelectedRow;
         _ = IsTableSelected;
@@ -1044,13 +1031,12 @@ public sealed partial class DataGridControl : Visual, IScrollable, ISelectionOwn
         _scroll.SetViewport(scrollViewportWidth, ComputeRowsViewportHeight(snapshot, scrollViewportHeight, frozenRows));
 
         // Row heights are only discovered while arranging. When they differ from the rows height used by the last measure
-        // (e.g. multi-line rows in an auto-sized grid), invalidate the measure dependency and request a same-frame
-        // layout stabilization pass so the desired height follows the rows.
+        // (e.g. multi-line rows in an auto-sized grid), the layout runs again with a desired height that follows the rows.
         var arrangedRowsHeight = GetEstimatedRowsHeight(rowCount);
         if (arrangedRowsHeight != _measuredRowsHeight)
         {
             _measuredRowsHeight = arrangedRowsHeight;
-            RowHeightsVersion = ++_rowHeightsChangeCount;
+            _rowHeightsChanged.Raise();
         }
 
         if (_activeEditor is not null)
@@ -1082,11 +1068,6 @@ public sealed partial class DataGridControl : Visual, IScrollable, ISelectionOwn
         }
 
         _ = SourceVersion;
-        _ = IsTableSelected;
-        _ = HoveredResizeColumnIndex;
-        _ = HoveredSortColumnIndex;
-        _ = PressedSortColumnIndex;
-        _ = IsSortPressedInside;
 
         var snapshot = GetSnapshot();
         if (snapshot is null)
@@ -1867,7 +1848,7 @@ public sealed partial class DataGridControl : Visual, IScrollable, ISelectionOwn
 
         _activeMatchIndex = _activeMatchIndex < 0 ? 0 : (_activeMatchIndex + 1) % _matches.Count;
         CurrentCell = _matches[_activeMatchIndex];
-        ActiveMatchVersion++;
+        _activeMatchChanged.Raise();
     }
 
     private void PreviousMatch()
@@ -1881,15 +1862,13 @@ public sealed partial class DataGridControl : Visual, IScrollable, ISelectionOwn
 
         _activeMatchIndex = _activeMatchIndex < 0 ? _matches.Count - 1 : (_activeMatchIndex - 1 + _matches.Count) % _matches.Count;
         CurrentCell = _matches[_activeMatchIndex];
-        ActiveMatchVersion++;
+        _activeMatchChanged.Raise();
     }
 
     private string GetSearchStatusText()
     {
-        // Ensure this participates in dependency tracking: query and source version affect matches.
         _ = SourceVersion;
-        _ = SearchQuery;
-        _ = ActiveMatchVersion;
+        _activeMatchChanged.Track();
 
         if (string.IsNullOrEmpty(SearchQuery.Text))
         {
@@ -1909,7 +1888,7 @@ public sealed partial class DataGridControl : Visual, IScrollable, ISelectionOwn
     private string? GetSearchErrorText()
     {
         _ = SourceVersion;
-        _ = SearchQuery;
+        RebuildMatchesIfNeeded();
         return _searchError;
     }
 
@@ -2072,8 +2051,7 @@ public sealed partial class DataGridControl : Visual, IScrollable, ISelectionOwn
         }
 
         _columnWidthOverrides[key] = width;
-        _columnWidthVersionCounter++;
-        ColumnWidthVersion = _columnWidthVersionCounter;
+        _columnWidthsChanged.Raise();
     }
 
     private void ResolveColumnLayout(IDataGridViewSnapshot snapshot, int visibleColumns, int availableWidth)
