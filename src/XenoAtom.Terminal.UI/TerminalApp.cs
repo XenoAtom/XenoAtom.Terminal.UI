@@ -4485,8 +4485,9 @@ internal sealed class AsyncAutoResetEvent
 /// <typeparam name="TReader">What reads, such as a visual.</typeparam>
 internal sealed class BindingDependencyIndex<TReader> where TReader : class
 {
+    // Readers use the default comparer: ReferenceEqualityComparer makes every layout measurably slower.
     private readonly Dictionary<Binding, HashSet<TReader>> _bindingToReaders = new(BindingReferenceComparer.Instance);
-    private readonly Dictionary<TReader, HashSet<Binding>> _readerToBindings = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<TReader, HashSet<Binding>> _readerToBindings = new();
 
     /// <summary>
     /// Sets what a reader depends on, in the place of what it has depended on before.
@@ -4584,7 +4585,7 @@ internal sealed class BindingDependencyIndex<TReader> where TReader : class
     {
         if (!_bindingToReaders.TryGetValue(binding, out var readers))
         {
-            readers = new HashSet<TReader>(ReferenceEqualityComparer.Instance);
+            readers = new HashSet<TReader>();
             _bindingToReaders.Add(binding, readers);
         }
 

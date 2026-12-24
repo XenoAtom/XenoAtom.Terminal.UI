@@ -25,7 +25,7 @@ internal sealed class AppOwnership(TerminalApp app)
     private BindingManager? _bindingManager;
 
     // What each phase of a reader depends on, and still would if it left the app. A reader is a visual or a part of one.
-    private readonly Dictionary<object, List<ITrackedElement>?[]> _dependencies = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<object, List<ITrackedElement>?[]> _dependencies = [];
 
     // How many times each element is in the lists. A part, such as a node of a tree, is no dispatcher object: it belongs to the one that
     // holds it, which can change at any time.
