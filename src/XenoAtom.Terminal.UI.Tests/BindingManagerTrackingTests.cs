@@ -24,6 +24,30 @@ public sealed class BindingManagerTrackingTests
     }
 
     [TestMethod]
+    public void WriteAfterReadInAnOuterRun_WithoutTheLoopCheck_MakesTheOuterRunOutOfDate()
+    {
+        var manager = BindingManager.Current;
+        var state = new State<int>(0);
+        manager.EnableDependencyLoopCheck = false;
+        try
+        {
+            using var outer = manager.StartTracking("outer");
+            _ = state.Value;
+            var beforeWrite = manager.Clock;
+            using (manager.StartTracking("inner"))
+            {
+                state.Value = 1;
+            }
+
+            Assert.AreEqual(beforeWrite, manager.GetRunStamp());
+        }
+        finally
+        {
+            manager.EnableDependencyLoopCheck = true;
+        }
+    }
+
+    [TestMethod]
     public void RefusedWrite_CanBeRepeatedAfterTheRun()
     {
         var source = new State<string?>("before");

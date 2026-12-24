@@ -309,14 +309,17 @@ public readonly record struct CodeEditorMarginPointerContext(
 /// <summary>
 /// Base class for pluggable code-editor margins.
 /// </summary>
-public abstract class CodeEditorMargin : IVisualElement
+public abstract class CodeEditorMargin : IVisualElement, ICreationStamped
 {
+    private readonly CreationStamp _created = CreationStamp.Next();
     private CodeEditor? _owner;
 
     /// <summary>
     /// Gets the owning application when attached.
     /// </summary>
     public TerminalApp? App => _owner?.App;
+
+    CreationStamp ICreationStamped.Created => _created;
 
     /// <summary>
     /// Gets the side on which the margin is rendered.

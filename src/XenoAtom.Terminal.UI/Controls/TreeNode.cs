@@ -11,8 +11,9 @@ namespace XenoAtom.Terminal.UI.Controls;
 /// <summary>
 /// Represents a node within a <see cref="TreeView"/>.
 /// </summary>
-public sealed partial class TreeNode : IVisualElement
+public sealed partial class TreeNode : IVisualElement, ICreationStamped
 {
+    private readonly CreationStamp _created = CreationStamp.Next();
     private TreeView? _owner;
     private readonly BindableList<TreeNodeRightVisual> _rightVisuals;
 
@@ -53,6 +54,8 @@ public sealed partial class TreeNode : IVisualElement
 
     /// <inheritdoc />
     public TerminalApp? App => Header.App;
+
+    CreationStamp ICreationStamped.Created => _created;
 
     /// <summary>
     /// Gets the child nodes collection.

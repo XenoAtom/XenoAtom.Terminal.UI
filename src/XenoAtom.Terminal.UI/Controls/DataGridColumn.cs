@@ -11,8 +11,9 @@ namespace XenoAtom.Terminal.UI.Controls;
 /// <summary>
 /// Defines a column for <see cref="DataGridControl"/>.
 /// </summary>
-public abstract partial class DataGridColumn : IVisualElement
+public abstract partial class DataGridColumn : IVisualElement, ICreationStamped
 {
+    private readonly CreationStamp _created = CreationStamp.Next();
     private DataGridControl? _owner;
 
     /// <summary>
@@ -39,6 +40,8 @@ public abstract partial class DataGridColumn : IVisualElement
     /// recursion when the binding system needs the owning app to register reads.
     /// </remarks>
     public TerminalApp? App => _owner?.App;
+
+    CreationStamp ICreationStamped.Created => _created;
 
     /// <summary>
     /// Gets or sets the stable column key.

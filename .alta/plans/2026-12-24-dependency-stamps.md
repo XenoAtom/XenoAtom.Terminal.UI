@@ -67,13 +67,13 @@ Every phase: failing tests first, implementation, docs, Release build and full t
 
 ### Phase 3: nothing lost
 
-- [ ] Bug 7: bound values always follow their source, for `SetValue` and for `NotifyValueChanged`
-- [ ] Bug 2: a run depends on unattached elements that existed before it, not on what it created
-- [ ] The first run of a reader that then changes what it read
-- [ ] Elements of the user, `IVisualElement` without a base class of the library
-- [ ] An unattached element changed on another thread
-- [ ] `TabPage` keeps its record equality, and a copy made by `with` counts as created by the run
-- [ ] Test: a `ComputedVisual` factory still builds once
+- [x] Bug 7: bound values always follow their source, for `SetValue` and for `NotifyValueChanged`
+- [x] Bug 2: a run depends on unattached elements that existed before it, not on what it created
+- [x] The first run of a reader that then changes what it read
+- [x] Elements of the user, `IVisualElement` without a base class of the library
+- [x] An unattached element changed on another thread: rejected, as for `State<T>`, once a run has read it
+- [x] `TabPage` keeps its record equality, and a copy made by `with` counts as created by the run
+- [x] Test: a `ComputedVisual` factory still builds once
 - [ ] Review
 
 ### Phase 4: direct scroll model
@@ -117,6 +117,9 @@ Every phase: failing tests first, implementation, docs, Release build and full t
 - `LayoutTrigger` is public: a control of the user can need it as `DocumentFlow` does.
 - A run that changes a list it has read is out of date from its start. Updates and `PrepareChildren` repeat until they settle, Measure and Arrange once per layout: a control that fills a list each time it is arranged would never settle.
 - A stamp tells about the last run only. When a change makes a size out of date that the pass has used, the pass keeps it and compares it at the end of the phase.
+- An element carries a creation stamp, and a run ignores what is newer than its start. The stamps of all elements compare equal, so that the record `TabPage` keeps its value equality.
+- A run also ignores an existing element that it has placed in something it created: to run again would add it to a second parent.
+- An element that a run has read before it was attached may be written by that run. The run is out of date and runs again.
 - A visual that changes its own children while it is measured or arranged lays them out itself. Any other change of the tree during a pass repeats the pass.
 
 ## Review log

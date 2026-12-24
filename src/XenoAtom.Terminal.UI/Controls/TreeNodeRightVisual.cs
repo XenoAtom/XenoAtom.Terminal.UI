@@ -23,8 +23,10 @@ public enum TreeNodeRightVisualVisibility
 /// <summary>
 /// Represents a visual displayed at the right edge of a <see cref="TreeNode"/> row.
 /// </summary>
-public sealed partial class TreeNodeRightVisual : IVisualElement
+public sealed partial class TreeNodeRightVisual : IVisualElement, ICreationStamped
 {
+    private readonly CreationStamp _created = CreationStamp.Next();
+
     /// <summary>
     /// Initializes a new instance of the <see cref="TreeNodeRightVisual"/> class.
     /// </summary>
@@ -54,6 +56,8 @@ public sealed partial class TreeNodeRightVisual : IVisualElement
 
     /// <inheritdoc />
     public TerminalApp? App => Visual.App;
+
+    CreationStamp ICreationStamped.Created => _created;
 
     /// <summary>
     /// Gets or sets when the visual is shown.

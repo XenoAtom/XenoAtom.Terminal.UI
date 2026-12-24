@@ -1915,13 +1915,10 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
 
     private void OnValueChanged(Binding binding)
     {
-        // Don't record bindings for visuals not yet attached to the app (e.g. in initializers)
-        if (binding.Owner is IVisualElement visual)
+        // Most writes of an element that is not attached concern no run: the element is being built.
+        if (binding.Owner is IVisualElement { App: null } && !IsRead(binding))
         {
-            if (visual.App is null)
-            {
-                return;
-            }
+            return;
         }
 
         var stamp = BindingManager.Current.Clock;
@@ -1930,6 +1927,20 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
         {
             MarkReadersDuringPass(binding, stamp);
         }
+    }
+
+    private bool IsRead(Binding binding)
+    {
+        var bindingManager = BindingManager.Current;
+        return bindingManager.MayHaveBeenRead(binding)
+               && (_dynamicUpdateIndex.TryGetVisuals(binding, out _)
+                   || _prepareChildrenIndex.TryGetVisuals(binding, out _)
+                   || _measureIndex.TryGetVisuals(binding, out _)
+                   || _arrangeIndex.TryGetVisuals(binding, out _)
+                   || _renderIndex.TryGetVisuals(binding, out _)
+                   || _graphicsRenderIndex.TryGetVisuals(binding, out _)
+                   // A run enters the index when it ends.
+                   || bindingManager.IsReadByRunningScope(binding));
     }
 
     /// <summary>
@@ -2637,7 +2648,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
             using var session = BindingManager.Current.StartTracking(visual, DependencyKind.GraphicsRender);
             _graphicsRenderContext.BeginVisual(visual.GraphicsRenderId, effectiveClip);
             graphics.RenderGraphics(_graphicsRenderContext);
-            visual.UpdateGraphicsRenderDependencies(session.Reads);
+            visual.UpdateGraphicsRenderDependencies(session.GetDependencies());
         }
 
         for (var i = 0; i < childrenCount; i++)

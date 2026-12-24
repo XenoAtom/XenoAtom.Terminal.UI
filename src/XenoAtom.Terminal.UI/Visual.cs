@@ -810,11 +810,17 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
         return _computedProperties is not null && _computedProperties.ContainsKey(accessor);
     }
 
+    /// <summary>
+    /// Gets a value indicating whether this visual is or was part of a running app.
+    /// </summary>
+    internal bool HasBeenAttached { get; private set; }
+
     internal void AttachToApp(TerminalApp app)
     {
         using (BindingManager.Current.SuppressReadTracking())
         {
             App = app;
+            HasBeenAttached = true;
             SetDispatcher(app.OwnerDispatcher);
 
             // A visual may be detached and later re-attached (e.g. popups, dialogs, or moved subtrees).
@@ -967,7 +973,7 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
                 metrics.RecordPrepareChildren(Math.Max(0, Stopwatch.GetTimestamp() - startTimestamp));
             }
 
-            if (UnionDependencies(ref _prepareChildrenDeps, session.Reads) && App is not null)
+            if (UnionDependencies(ref _prepareChildrenDeps, session.GetDependencies()) && App is not null)
             {
                 App.UpdateBindingReadsForVisual(this, TerminalApp.DependencyKind.PrepareChildren, _prepareChildrenDeps!);
             }
@@ -1049,7 +1055,7 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
                 MarkArrangeDirtyLocal();
             }
 
-            if (UnionDependencies(ref _measureDeps, session.Reads) && App is not null)
+            if (UnionDependencies(ref _measureDeps, session.GetDependencies()) && App is not null)
             {
                 App.UpdateBindingReadsForVisual(this, TerminalApp.DependencyKind.Measure, _measureDeps!);
             }
@@ -1102,7 +1108,7 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
                 Bounds = arrangedRect;
                 ArrangeCore(arrangedRect);
             }
-            if (UnionDependencies(ref _arrangeDeps, session.Reads) && App is not null)
+            if (UnionDependencies(ref _arrangeDeps, session.GetDependencies()) && App is not null)
             {
                 App.UpdateBindingReadsForVisual(this, TerminalApp.DependencyKind.Arrange, _arrangeDeps!);
             }
@@ -1420,7 +1426,7 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
                 buffer.PopClip();
             }
 
-            if (ReplaceDependencies(ref _renderDeps, session.Reads) && App is not null)
+            if (ReplaceDependencies(ref _renderDeps, session.GetDependencies()) && App is not null)
             {
                 App.UpdateBindingReadsForVisual(this, TerminalApp.DependencyKind.Render, _renderDeps!);
             }
@@ -1526,7 +1532,7 @@ public abstract partial class Visual : DispatcherObject, IVisualElement
 
             OnDynamicUpdated();
 
-            if (ReplaceDependencies(ref _dynamicUpdateDeps, session.Reads) && App is not null)
+            if (ReplaceDependencies(ref _dynamicUpdateDeps, session.GetDependencies()) && App is not null)
             {
                 App.UpdateBindingReadsForVisual(this, TerminalApp.DependencyKind.DynamicUpdate, _dynamicUpdateDeps!);
             }

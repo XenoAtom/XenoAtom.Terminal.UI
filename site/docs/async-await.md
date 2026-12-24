@@ -79,7 +79,8 @@ Thread affinity follows ownership, not the thread that created the object:
 - a `Visual` belongs to the app it is attached to (and becomes free again when it is detached);
 - a `TerminalApp` belongs to the thread running it;
 - a `State<T>` (or your own `DispatcherObject`) belongs to the first running app that reads it while tracking dependencies
-  (for example when a bound visual renders it), until that app stops.
+  (for example when a bound visual renders it), until that app stops. So does a `Visual` that is not attached: once a text of
+  the app reads it, only the app's thread may change it.
 
 State ownership is scoped to that app run: starting another app on the same thread does not retain the old app's ownership.
 A later app acquires the state only if it reads it while tracking dependencies.

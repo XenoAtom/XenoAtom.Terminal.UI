@@ -10,8 +10,10 @@ namespace XenoAtom.Terminal.UI.Controls;
 /// <summary>
 /// Represents a menu item with optional submenu items.
 /// </summary>
-public sealed partial class MenuItem : IVisualElement
+public sealed partial class MenuItem : IVisualElement, ICreationStamped
 {
+    private readonly CreationStamp _created = CreationStamp.Next();
+
     /// <summary>
     /// Initializes a new instance of the <see cref="MenuItem"/> class.
     /// </summary>
@@ -94,6 +96,8 @@ public sealed partial class MenuItem : IVisualElement
     public Visual Header { get; }
 
     TerminalApp? IVisualElement.App => Header.App;
+
+    CreationStamp ICreationStamped.Created => _created;
 
     /// <summary>
     /// Gets or sets an optional command backing this menu item.

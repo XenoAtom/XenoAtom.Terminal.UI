@@ -7,8 +7,9 @@ namespace XenoAtom.Terminal.UI.Controls;
 /// <summary>
 /// Represents a tab page with a header and a content visual.
 /// </summary>
-public sealed partial record class TabPage : IVisualElement
+public sealed partial record class TabPage : IVisualElement, ICreationStamped
 {
+    private readonly CreationStamp _created = CreationStamp.Next();
     private TabControl? _owner;
     private Visual? _oldHeader;
     private Visual? _oldContent;
@@ -23,6 +24,22 @@ public sealed partial record class TabPage : IVisualElement
         Header = header ?? throw new ArgumentNullException(nameof(header));
         Content = content ?? throw new ArgumentNullException(nameof(content));
         IsEnabled = true;
+    }
+
+    // Written out because a copy is a new element, with a creation stamp of its own. Initializers of fields do not run here.
+    private TabPage(TabPage original)
+    {
+        _created = CreationStamp.Next();
+        _owner = original._owner;
+        _oldHeader = original._oldHeader;
+        _oldContent = original._oldContent;
+        _header = original._header;
+        _content = original._content;
+        _isEnabled = original._isEnabled;
+        _showCloseButton = original._showCloseButton;
+        _data = original._data;
+        RequestClosing = original.RequestClosing;
+        Closed = original.Closed;
     }
 
     /// <summary>
@@ -42,6 +59,8 @@ public sealed partial record class TabPage : IVisualElement
     /// This property must not depend on bindable properties such as <see cref="Header"/> to avoid recursive binding reads.
     /// </remarks>
     public TerminalApp? App => _owner?.App;
+
+    CreationStamp ICreationStamped.Created => _created;
 
     /// <summary>
     /// Gets or sets the tab header visual.

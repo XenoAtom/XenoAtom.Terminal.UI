@@ -12,11 +12,14 @@ namespace XenoAtom.Terminal.UI.Threading;
 /// <remarks>
 /// Thread affinity follows ownership, not construction: an object belongs to the dispatcher of the <see cref="TerminalApp"/>
 /// that uses it. A <see cref="Visual"/> is owned by the app it is attached to, a <see cref="TerminalApp"/> by the thread it runs on,
-/// and other objects (for example <see cref="State{T}"/>) by the running app that first reads them while tracking dependencies.
+/// and other objects (for example <see cref="State{T}"/>, or a <see cref="Visual"/> that is not attached) by the running app that
+/// first reads them while tracking dependencies.
 /// An object without a running owner can be accessed from any thread, so a tree can be built on one thread and run on another.
 /// </remarks>
-public abstract class DispatcherObject
+public abstract class DispatcherObject : ICreationStamped
 {
+    private readonly CreationStamp _created = CreationStamp.Next();
+
     // Owner marker for visual elements that are not visuals (ProgressTask, BarChartItem, BreakdownSegment): they follow the app
     // of their owner visual, resolved through IVisualElement.App on the slow path. Its thread id never matches a managed thread.
     private static readonly Dispatcher.Ownership VisualElementOwner = new(Dispatcher.CreateUnbound());
@@ -110,6 +113,8 @@ public abstract class DispatcherObject
             Dispatcher.ThrowInvalidThreadAccess();
         }
     }
+
+    CreationStamp ICreationStamped.Created => _created;
 
     internal void SetDispatcher(Dispatcher? dispatcher) => _dispatcher = dispatcher?.CurrentOwnership;
 
