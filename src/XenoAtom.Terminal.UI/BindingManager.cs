@@ -141,14 +141,15 @@ public sealed class BindingManager
 
         var binding = new Binding(owner, accessor);
         var tracking = _tracking;
-        var isTracked = owner is not IVisualElement { App: null } && Volatile.Read(ref _suppressWriteTrackingCount) == 0;
+        var isSuppressed = Volatile.Read(ref _suppressWriteTrackingCount) != 0;
+        var isTracked = !isSuppressed && !IsUnattached(owner);
 
         // The source of a bound value has changed already, and its write was refused if this one had to be.
         var boundValues = GetBoundValues(owner);
         var isSynchronized = ReferenceEquals(owner, _synchronizedOwner) && ReferenceEquals(accessor, _synchronizedAccessor);
-        if (!isSynchronized && (tracking is not null || boundValues is not null))
+        if (!isSynchronized && ((isTracked && tracking is not null) || boundValues is not null))
         {
-            VerifyWrite(isTracked ? tracking : null, binding, boundValues);
+            VerifyWrite(isSuppressed ? null : tracking, binding, boundValues);
         }
 
         if (tracking is not null)
@@ -186,7 +187,7 @@ public sealed class BindingManager
     /// </exception>
     private void VerifyWrite(TrackingContext? tracking, Binding binding, SourceOwnerSubscriptions? boundValues)
     {
-        tracking?.VerifyWrite(binding);
+        VerifyWriteOfValue(tracking, binding);
         if (boundValues is null)
         {
             return;
@@ -202,6 +203,17 @@ public sealed class BindingManager
         }
     }
 
+    // A run may change an element that is not attached, also after it has read it: it runs again.
+    private static void VerifyWriteOfValue(TrackingContext? tracking, Binding binding)
+    {
+        if (tracking is not null && !IsUnattached(binding.Owner))
+        {
+            tracking.VerifyWrite(binding);
+        }
+    }
+
+    private static bool IsUnattached(object owner) => owner is IVisualElement { App: null };
+
     private void VerifyWriteOfBoundValues(TrackingContext? tracking, Binding source, SourceOwnerSubscriptions subscriptions)
     {
         for (var i = 0; subscriptions.TryGetTarget(source.Accessor, i, out var target); i++)
@@ -213,7 +225,7 @@ public sealed class BindingManager
 
             VerifyWriteAccess(targetOwner, target.Accessor);
             var binding = new Binding(targetOwner, target.Accessor);
-            tracking?.VerifyWrite(binding);
+            VerifyWriteOfValue(tracking, binding);
 
             // Values can be bound in a circle.
             if (GetBoundValues(targetOwner) is { } nested && (_verifiedBoundValues ??= new(BindingReferenceComparer.Instance)).Add(binding))
@@ -480,7 +492,7 @@ public sealed class BindingManager
             return;
         }
 
-        if (owner is IVisualElement { App: null })
+        if (IsUnattached(owner))
         {
             RegisterReadOfUnattached(tracking, owner, accessor);
             return;

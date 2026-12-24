@@ -160,6 +160,26 @@ public sealed class BindingManagerTrackingTests
     }
 
     [TestMethod]
+    public void WriteOfAnUnattachedSourceOfAValueReadBefore_IsRefusedAsAWhole()
+    {
+        var source = new TextBlock("before");
+        var target = new TextBlock(((TextBlock.IBindings)source).Text);
+        using var app = new LayoutTestApp(target);
+        using (BindingManager.Current.StartTracking())
+        {
+            _ = target.Text;
+            Assert.Throws<InvalidOperationException>(() => source.Text = "after");
+        }
+
+        Assert.AreEqual("before", source.Text);
+        Assert.AreEqual("before", target.Text);
+
+        source.Text = "after";
+        app.Settle();
+        Assert.AreEqual("after", app.Row(0));
+    }
+
+    [TestMethod]
     public void WriteOfTheSourceOfTheSourceOfAValueReadBefore_IsRefusedAsAWhole()
     {
         var source = new State<string?>("before");
