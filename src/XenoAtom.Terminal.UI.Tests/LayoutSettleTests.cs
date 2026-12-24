@@ -678,6 +678,25 @@ public sealed class LayoutSettleTests
             => offset => visual.EnumerateVisualsDepthFirst().OfType<ScrollViewer>().First().VerticalOffset = offset;
     }
 
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void FilterOfAGrid_IsShownByAnotherGridOfTheSameView(bool otherFirst)
+    {
+        using var view = new DataGridDocumentView(CreateDocument(50));
+        var grid = new DataGridControl { View = view, FilterRowVisible = true };
+        var other = new DataGridControl { View = view };
+        using var app = new LayoutTestApp(otherFirst ? new HStack(other, grid) : new HStack(grid, other), 60, 12);
+        Assert.AreEqual(50, other.Scroll.ExtentHeight);
+
+        grid.EnumerateVisualsDepthFirst().OfType<TextBox>().First().Text = "row 04";
+        app.Settle();
+
+        Assert.AreEqual(10, grid.Scroll.ExtentHeight);
+        Assert.AreEqual(10, other.Scroll.ExtentHeight);
+        Assert.Contains("row 040", app.Row(1));
+    }
+
     private static DataGridListDocument<State<string>> CreateDocument(int count)
     {
         var document = new DataGridListDocument<State<string>>();

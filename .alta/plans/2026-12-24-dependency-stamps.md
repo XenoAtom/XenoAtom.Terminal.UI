@@ -78,20 +78,20 @@ Every phase: failing tests first, implementation, docs, Release build and full t
 
 ### Phase 4: direct scroll model
 
-- [ ] `[Bindable(AllowReadThenWrite = true)]` in the attribute and the source generator
-- [ ] `ScrollModel` tracks offset, viewport and extent, each axis on its own
-- [ ] Reading one property again does not clear the missed write of another
-- [ ] Mirrors removed: `ScrollVersion` in 7 controls, `…FromPrepare` in `ScrollViewer`, `ActiveEditorScrollVersion`
-- [ ] Bug 6: `SetFilters` without `SuppressWriteTracking`
-- [ ] `LogControl` appends in one pass (the `…FromPrepare` mirror makes it two since phase 2)
+- [x] `[Bindable(AllowReadThenWrite = true)]` in the attribute and the source generator
+- [x] `ScrollModel` tracks offset, viewport and extent, each axis on its own
+- [x] Reading one property again does not clear the missed write of another
+- [x] `Peek()` on `Binding<T>` and `State<T>`: a command that computes the next offset does not depend on the current one
+- [x] Mirrors removed: `ScrollVersion` in 7 controls, `…FromPrepare` in `ScrollViewer`, `ActiveEditorScrollVersion`
+- [x] Bug 6: `SetFilters` without `SuppressWriteTracking`
+- [x] `LogControl` appends in one pass (the `…FromPrepare` mirror makes it two since phase 2)
 - [ ] Review
 
 ### Phase 5: primitives instead of version counters
 
-- [ ] `Peek()` on `Binding<T>` and `State<T>`
 - [ ] Version counters replaced: `InteractionVersion` in 4 text controls, `ColumnWidthVersion` and `RowHeightsVersion` in `DataGridControl`
 - [ ] Discarded reads `_ = X;` removed where the value is read anyway
-- [ ] `binding.md`: the workaround section describes the new rules; specs of the controls updated
+- [ ] Docs: suppression helpers and custom controls in `binding.md`, specs of the controls that name a version counter
 - [ ] Review
 
 ### Phase 6: diagnostics
@@ -112,7 +112,7 @@ Every phase: failing tests first, implementation, docs, Release build and full t
 ## Decisions
 
 - The small fix of the analysis is not a step of its own: its follow-up layout would be replaced by phase 2.
-- `LayoutTrigger` comes in phase 2 and the opt-in attribute in phase 4, where they are first needed, instead of phase 5.
+- `LayoutTrigger` comes in phase 2, the opt-in attribute and `Peek()` in phase 4, where they are first needed, instead of phase 5.
 - The default exception stays. A property opts in one by one.
 - `LayoutTrigger` is public: a control of the user can need it as `DocumentFlow` does.
 - A run that changes what it has read is out of date from its start, and repeats until it settles. For a list, Measure and Arrange repeat once per layout: a control that fills a list each time it is arranged would never settle.
@@ -126,6 +126,8 @@ Every phase: failing tests first, implementation, docs, Release build and full t
 - An element that something else in the app has read keeps belonging to the thread of the app after it is removed.
 - An element that a run has read before it was attached may be written by that run. The run is out of date and runs again.
 - A visual that changes its own children while it is measured or arranged lays them out itself. Any other change of the tree during a pass repeats the pass.
+
+- `ScrollViewer` writes its offsets while it is arranged, no longer after the pass. When `VerticalOffset` is bound to a state that the arrange of a parent has read, that write is refused, as any other.
 
 ## Review log
 

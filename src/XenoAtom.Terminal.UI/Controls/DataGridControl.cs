@@ -675,7 +675,8 @@ public sealed partial class DataGridControl : Visual, IScrollable, ISelectionOwn
         return TrySetColumnSortDirection(columnKey, nextDirection, additive);
     }
 
-    [Bindable]
+    // A preparation that applies a filter to the view shows the rows that are left.
+    [Bindable(AllowReadThenWrite = true)]
     private partial int SourceVersion { get; set; }
 
     [Bindable]
@@ -2436,16 +2437,9 @@ public sealed partial class DataGridControl : Visual, IScrollable, ISelectionOwn
             return;
         }
 
-        // Apply filters while suppressing bindable notifications:
-        // SetFilters triggers a view rebuild which raises a view-changed event synchronously, updating SourceVersion.
-        // PrepareChildren reads SourceVersion for dependency tracking; suppressing notifications avoids a read->write
-        // loop exception in the same tracking context, while still letting this render pass use the updated snapshot.
-        using (BindingManager.Current.SuppressWriteTracking())
-        {
-            filterable.SetFilters(filters);
-        }
-
+        // The view raises its change synchronously, which writes SourceVersion.
         _lastFilterHash = next;
+        filterable.SetFilters(filters);
     }
 
     private void EnsureCellVisuals(IDataGridViewSnapshot snapshot, Rectangle rect, int headerHeight, int filterHeight, int frozenRows, int frozenColumns)
