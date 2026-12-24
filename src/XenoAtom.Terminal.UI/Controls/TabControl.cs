@@ -668,6 +668,23 @@ public sealed partial class TabControl : Visual
         e.Handled = ActivateTarget(pressedTarget);
     }
 
+    /// <summary>
+    /// Gets a value indicating whether a page, and not one that is equal to it, is one of the tabs.
+    /// </summary>
+    internal bool Shows(TabPage page)
+    {
+        using var _ = BindingManager.Current.SuppressReadTracking();
+        for (var i = 0; i < _tabs.Count; i++)
+        {
+            if (ReferenceEquals(_tabs[i], page))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     internal void ValidateReplacementVisual(Visual value, string role)
     {
         ArgumentNullException.ThrowIfNull(value);

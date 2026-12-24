@@ -50,6 +50,11 @@ public sealed partial record class TabPage : IVisualElement, ITrackedElement
     }
 
     /// <summary>
+    /// Gets the tab control that shows this page. A copy of a page has the same owner, which compares equal, but is not shown by it.
+    /// </summary>
+    private TabControl? Host => _owner?.Shows(this) == true ? _owner : null;
+
+    /// <summary>
     /// Raised when the owning tab control requests to close this tab.
     /// </summary>
     public event EventHandler<TabPageClosingEventArgs>? RequestClosing;
@@ -104,26 +109,26 @@ public sealed partial record class TabPage : IVisualElement, ITrackedElement
     partial void OnHeaderChanging(ref Visual value)
     {
         ArgumentNullException.ThrowIfNull(value);
-        _owner?.ValidateReplacementVisual(value, "tab header");
+        Host?.ValidateReplacementVisual(value, "tab header");
         _oldHeader = _header;
     }
 
     partial void OnHeaderChanged(Visual value)
     {
-        _owner?.OnPageHeaderChanged(this, _oldHeader, value);
+        Host?.OnPageHeaderChanged(this, _oldHeader, value);
         _oldHeader = null;
     }
 
     partial void OnContentChanging(ref Visual value)
     {
         ArgumentNullException.ThrowIfNull(value);
-        _owner?.ValidateReplacementVisual(value, "tab content");
+        Host?.ValidateReplacementVisual(value, "tab content");
         _oldContent = _content;
     }
 
     partial void OnContentChanged(Visual value)
     {
-        _owner?.OnPageContentChanged(this, _oldContent, value);
+        Host?.OnPageContentChanged(this, _oldContent, value);
         _oldContent = null;
     }
 

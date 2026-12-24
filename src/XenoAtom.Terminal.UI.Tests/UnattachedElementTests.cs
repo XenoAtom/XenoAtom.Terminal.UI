@@ -666,6 +666,36 @@ public sealed class UnattachedElementTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void CopyOfAnAttachedTabPage_LeavesTheControlToTheOriginal(bool isHeader)
+    {
+        var source = new State<Visual>("before");
+        var page = new TabPage("header", "content");
+        if (isHeader)
+        {
+            page.BindHeader(source);
+        }
+        else
+        {
+            page.BindContent(source);
+        }
+
+        var tabs = new TabControl(page);
+        using var app = new LayoutTestApp(tabs);
+        var copy = page with { };
+        Assert.AreEqual(page, copy);
+
+        source.Value = "after";
+        app.Settle();
+
+        Assert.AreSame(source.Value, isHeader ? page.Header : page.Content);
+        Assert.AreSame(source.Value, isHeader ? copy.Header : copy.Content);
+        Assert.Contains("after", app.Screen);
+        Assert.DoesNotContain("before", app.Screen);
+    }
+
+    [TestMethod]
     public void AnElementChangedByTheRunThatHasReadIt_RepeatsTheRun()
     {
         var text = new TextBlock("ab");
