@@ -1,6 +1,6 @@
 ---
 title: Dependency stamps and a layout that settles
-status: in-progress
+status: done
 created: 2026-12-24
 summary: Number every write and every phase run, rerun only what missed a write, then remove the workarounds that made up for it by hand.
 ---
@@ -85,7 +85,7 @@ Every phase: failing tests first, implementation, docs, Release build and full t
 - [x] Mirrors removed: `ScrollVersion` in 7 controls, `…FromPrepare` in `ScrollViewer`, `ActiveEditorScrollVersion`
 - [x] Bug 6: `SetFilters` without `SuppressWriteTracking`
 - [x] `LogControl` appends in one pass (the `…FromPrepare` mirror makes it two since phase 2)
-- [ ] Review
+- [x] Review
 
 ### Phase 5: primitives instead of version counters
 
@@ -93,7 +93,7 @@ Every phase: failing tests first, implementation, docs, Release build and full t
 - [x] The same for `ActiveMatchVersion`, `ResultsVersion` in `CommandPalette`, `SyntaxVisualVersion` in `CodeEditor` and `TextEditorCore.Version`
 - [x] Discarded reads `_ = X;` removed where the value is read anyway
 - [x] Docs: suppression helpers and custom controls in `binding.md`, specs of the controls that name a version counter
-- [ ] Review
+- [x] Review
 
 ### Phase 6: diagnostics
 
@@ -101,15 +101,15 @@ Every phase: failing tests first, implementation, docs, Release build and full t
 - [x] Exception text names the phase and the visual
 - [x] Analyzer: backing field read (`XATUI010`), or `x++` on a bindable (`XATUI011`), in layout code
 - [x] The reads that it finds in `Popup` and `RadioButton`
-- [ ] Review
+- [x] Review
 
 ### Phase 7: final verification
 
-- [ ] Release build and full tests, `lunet build`
+- [x] Release build and full tests, `lunet build`
 - [x] Screenshots exported and inspected: only `codeeditor.png` changes, its status bar now shows the whole column
 - [x] All demo pages arranged twice and laid out from scratch: 231 cases, nothing moves
 - [x] Timings compared with `97e9499`, one step of 2,000 rows, median: `TreeView` 7.7 to 2.2 ms, `VStack` 4.8 to 1.6 ms, a line added to a log 5.2 to 2.6 ms. `DocumentFlow` takes 7 to 13% more in five measurements (6.3 to 7.0 ms in the last one), the others are within the spread between runs or a few percent slower
-- [ ] Tasks `c32r` and `mswb` completed
+- [x] Tasks `c32r` and `mswb` completed
 
 ## Decisions
 
