@@ -269,6 +269,23 @@ public sealed class PopupTests
     }
 
     [TestMethod]
+    public void Popup_With_Wrapped_Text_Keeps_All_Its_Rows_When_Moved()
+    {
+        using var app = new LayoutTestApp(new Button("background"), 20, 10);
+        var popup = new Popup(new TextBlock(new string('x', 55)) { Wrap = true });
+        popup.Show();
+        app.Settle();
+        Assert.AreEqual(3, popup.PopupRect.Height);
+
+        popup.OffsetY = 2;
+        app.Settle();
+        Assert.AreEqual(3, popup.PopupRect.Height);
+
+        app.LayOutFromScratch();
+        Assert.AreEqual(3, popup.PopupRect.Height);
+    }
+
+    [TestMethod]
     public void Popup_Taller_Than_The_Screen_Keeps_Its_Size_While_Dragged()
     {
         using var app = new LayoutTestApp(new VStack(new TextBlock("background")), 80, 24);

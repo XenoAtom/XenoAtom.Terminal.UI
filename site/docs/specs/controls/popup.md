@@ -89,7 +89,7 @@ The actual visible popup surface is tracked as an internal `_popupRect`.
 `ArrangeCore` computes a desired popup size from:
 
 - `PopupStyle.Padding`
-- `Content.DesiredSize`
+- the size of `Content`, measured within the layout slot
 - `MatchAnchorWidth` and `AdditionalWidth`
 
 Desired size is then clamped to the layout slot size.

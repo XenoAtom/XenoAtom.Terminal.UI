@@ -316,17 +316,12 @@ public sealed partial class Popup : Visual, IModalVisual
     protected override SizeHints MeasureCore(in LayoutConstraints constraints)
     {
         // Fill the available space so the popup can detect outside clicks.
-        var content = _content;
-        if (content is not null)
-        {
-            content.Measure(new LayoutConstraints(0, constraints.MaxWidth, 0, constraints.MaxHeight));
-        }
+        var contentConstraints = new LayoutConstraints(0, constraints.MaxWidth, 0, constraints.MaxHeight);
 
-        _scrollViewer.Measure(new LayoutConstraints(0, constraints.MaxWidth, 0, constraints.MaxHeight));
-
-        // Arranging the scroll viewer measures the content again, without the width of the scroll bar, and overwrites its
-        // desired size. Arrange starts from this one, so that arranging again gives the same popup.
-        _measuredContentSize = content?.DesiredSize ?? default;
+        // The scroll viewer measures the content with other constraints and overwrites its desired size, both when it is measured
+        // and when it is arranged. Arrange starts from this size, so that arranging again gives the same popup.
+        _measuredContentSize = _content?.Measure(contentConstraints).Natural ?? default;
+        _scrollViewer.Measure(contentConstraints);
 
         return SizeHints.Flex(
             min: Size.Zero,
