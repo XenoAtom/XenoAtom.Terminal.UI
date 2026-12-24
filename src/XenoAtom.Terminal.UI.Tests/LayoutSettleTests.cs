@@ -738,6 +738,31 @@ public sealed class LayoutSettleTests
     }
 
     [TestMethod]
+    public void FilterTypedInTheLayoutOfAGrid_ReplacesTheOneThatWaits()
+    {
+        using var view = new DataGridDocumentView(CreateDocument(50));
+        var changes = 0;
+        view.Changed += (_, _) => changes++;
+        var grid = new DataGridControl { View = view, FilterRowVisible = true };
+        var root = new VStack();
+        using var app = new LayoutTestApp(root, 60, 12);
+        using (BindingManager.Current.StartTracking())
+        {
+            // The grid applies the filter of its row after the layout: first the empty one, then this one.
+            grid.Measure(new Size(20, 7));
+            grid.EnumerateVisualsDepthFirst().OfType<TextBox>().First().Text = "row 04";
+            root.Children.Add(grid);
+            grid.Measure(new Size(20, 7));
+        }
+
+        app.Settle();
+
+        Assert.AreEqual(10, view.CurrentSnapshot.RowCount);
+        Assert.AreEqual(10, grid.Scroll.ExtentHeight);
+        Assert.AreEqual(1, changes);
+    }
+
+    [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public void BlockMeasuredByAScrollToItsItem_StillFollowsItsText(bool computed)

@@ -187,6 +187,7 @@ public sealed partial class DataGridControl : Visual, IScrollable, ISelectionOwn
 
     private bool _updatingFilterUi;
     private int _lastFilterHash;
+    private List<DataGridFilterDescription>? _lastFilters;
 
     private readonly List<ResolvedColumn> _cachedResolvedColumns = new(32);
 
@@ -2421,11 +2422,12 @@ public sealed partial class DataGridControl : Visual, IScrollable, ISelectionOwn
         _lastFilterHash = next;
 
         // Outside of this layout: the view tells its listeners, which may be code of the user. This grid is one of them.
-        // Someone else may take the view from this grid, or filter it, until then.
+        // Someone else may take the view from this grid, or filter it, until then, and the filter row may change again.
         var previousFilters = filterable.Filters.ToArray();
+        _lastFilters = filters;
         BindingManager.Current.RunAfterTracking(() =>
         {
-            if (ReferenceEquals(View, filterable) && filterable.Filters.SequenceEqual(previousFilters))
+            if (ReferenceEquals(_lastFilters, filters) && ReferenceEquals(View, filterable) && filterable.Filters.SequenceEqual(previousFilters))
             {
                 filterable.SetFilters(filters);
             }
