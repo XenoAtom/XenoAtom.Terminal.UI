@@ -137,7 +137,7 @@ public sealed partial class RadioButton : Visual
         var glyph = IsChecked ? radioStyle.CheckedGlyph : radioStyle.UncheckedGlyph;
         buffer.SetCell(rect.X, rect.Y, glyph, style | TextStyle.Bold);
 
-        if (_text is not null && rect.Width > 1)
+        if (Text is not null && rect.Width > 1)
         {
             buffer.SetCell(rect.X + 1, rect.Y, new Rune(' '), style);
         }

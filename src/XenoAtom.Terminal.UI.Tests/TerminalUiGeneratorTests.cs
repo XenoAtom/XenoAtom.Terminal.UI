@@ -265,7 +265,7 @@ public sealed class TerminalUiGeneratorTests
         BindingAccessor GetAccessor(string name) => (BindingAccessor)accessors.GetProperty(name)!.GetValue(null)!;
     }
 
-    private static CSharpCompilation CreateCompilation(string source, CSharpParseOptions parseOptions)
+    internal static CSharpCompilation CreateCompilation(string source, CSharpParseOptions parseOptions)
     {
         var syntaxTree = CSharpSyntaxTree.ParseText(source, parseOptions);
 

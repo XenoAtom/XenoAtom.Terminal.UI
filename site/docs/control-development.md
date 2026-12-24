@@ -49,7 +49,6 @@ The UI invalidation system relies on **tracking which bindable values were read*
 - Visual build/composition
 - Layout passes (Measure/Arrange)
 - Rendering
-- Input handling / state transitions
 
 ### Always read bindable properties via the property, not the backing field
 Bad (bypasses tracking):
@@ -63,6 +62,8 @@ var content = Content;
 ```
 
 This rule applies across the entire codebase. If a control uses backing fields directly, it will not update correctly when values change.
+The analyzer reports such a read as `XATUI010`, and a read followed by a write of the same property, such as `Count++`, as `XATUI011`.
+It looks at the body of `PrepareChildren`, `MeasureCore`, `ArrangeCore` and `RenderOverride`, not at the methods that they call.
 
 ### Avoid manual "render requests"
 - Don't call `App?.RequestRender()` from bindable setters.

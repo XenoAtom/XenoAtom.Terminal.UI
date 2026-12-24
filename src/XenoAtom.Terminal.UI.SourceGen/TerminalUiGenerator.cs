@@ -21,7 +21,8 @@ namespace XenoAtom.Terminal.UI.SourceGen;
 [Generator(LanguageNames.CSharp)]
 public sealed partial class TerminalUiGenerator : IIncrementalGenerator
 {
-    private const string BindableAttributeMetadataName = "XenoAtom.Terminal.UI.BindableAttribute";
+    internal const string VisualMetadataName = "XenoAtom.Terminal.UI.Visual";
+    internal const string BindableAttributeMetadataName = "XenoAtom.Terminal.UI.BindableAttribute";
     private const string RoutedEventAttributeMetadataName = "XenoAtom.Terminal.UI.RoutedEventAttribute";
     private const string FluentAttributeMetadataName = "XenoAtom.Terminal.UI.FluentAttribute";
 
@@ -331,7 +332,7 @@ public sealed partial class TerminalUiGenerator : IIncrementalGenerator
                 hasPublicAssignableSetter;
 
             var propertyName = propertySymbol.Name;
-            var backingFieldName = "_" + ToLowerCamel(propertyName);
+            var backingFieldName = GetBackingFieldName(propertyName);
             var accessorClassName = $"__{propertyName}__BindingAccessor";
 
             var modifiers = string.Join(" ", propertySyntax.Modifiers.Select(m => m.Text));
@@ -431,7 +432,7 @@ public sealed partial class TerminalUiGenerator : IIncrementalGenerator
         
         private static bool ComputeIsVisualChildProperty(Compilation compilation, INamedTypeSymbol containingType, ITypeSymbol propertyType)
         {
-            var visualType = compilation.GetTypeByMetadataName("XenoAtom.Terminal.UI.Visual");
+            var visualType = compilation.GetTypeByMetadataName(VisualMetadataName);
             if (visualType is null)
             {
                 return false;
@@ -442,7 +443,7 @@ public sealed partial class TerminalUiGenerator : IIncrementalGenerator
 
         private static bool GetBindableOption(Compilation compilation, IPropertySymbol propertySymbol, string name)
         {
-            var bindableAttribute = compilation.GetTypeByMetadataName("XenoAtom.Terminal.UI.BindableAttribute");
+            var bindableAttribute = compilation.GetTypeByMetadataName(BindableAttributeMetadataName);
             if (bindableAttribute is null)
             {
                 return false;
@@ -532,9 +533,14 @@ public sealed partial class TerminalUiGenerator : IIncrementalGenerator
         }
     }
 
+    /// <summary>
+    /// Gets the name of the generated field that holds the value of a bindable property.
+    /// </summary>
+    internal static string GetBackingFieldName(string propertyName) => "_" + ToLowerCamel(propertyName);
+
     private static bool InheritsFromVisual(Compilation compilation, INamedTypeSymbol type)
     {
-        var visualType = compilation.GetTypeByMetadataName("XenoAtom.Terminal.UI.Visual");
+        var visualType = compilation.GetTypeByMetadataName(VisualMetadataName);
         if (visualType is null)
         {
             return false;

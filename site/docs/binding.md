@@ -46,12 +46,12 @@ Bindable values are tracked when they are *read* during a “tracking context”
 - `PrepareChildren`
 - layout (`Measure` / `Arrange`)
 - `Render`
-- input handlers that read bindables to decide behavior
 
 When a tracked value changes, the framework re-runs only the relevant passes for the affected visuals.
 
 > [!IMPORTANT]
-> For tracking to work, always read bindable state through the **property**, not a private backing field.
+> For tracking to work, always read bindable state through the **property**, not a private backing field. The analyzer that comes
+> with the package reports such a read in a phase of a visual, such as `MeasureCore`, as warning `XATUI010`.
 
 A visual also depends on a control that it reads before the control is part of the running app, for example a status text over
 an editor that a `ScrollViewer` or a tab page attaches later. It does not depend on what it is building: a `ComputedVisual`
@@ -260,8 +260,9 @@ Some controls (TextBox/TextArea) can bind their value to a `State<string>` by pr
 A tracked run, such as one `Arrange` of a control, cannot **read** a bindable property and then **write** it: what the run has
 computed from the old value would be wrong. The setter throws, and nothing is changed:
 
-> Cannot read and then write `SomeControl.SomeProperty` within a same tracking context
+> Cannot read and then write `SomeControl.SomeProperty` within a same tracking context `Arrange of SomeControl`
 
+The analyzer that comes with the package reports the obvious cases, such as `Count++` in `ArrangeCore`, as warning `XATUI011`.
 Writing first and reading after is fine. What to do instead depends on why the run writes the value:
 
 | The run writes the value to | Do this |

@@ -69,7 +69,7 @@ internal sealed record DesignerCatalogModel(EquatableArray<DesignerControlModel>
     public static DesignerCatalogModel? Create(Compilation compilation, CancellationToken cancellationToken)
     {
         if (compilation.AssemblyName != LibraryAssemblyName ||
-            compilation.GetTypeByMetadataName("XenoAtom.Terminal.UI.Visual") is not { } visual)
+            compilation.GetTypeByMetadataName(TerminalUiGenerator.VisualMetadataName) is not { } visual)
         {
             return null;
         }
@@ -86,7 +86,7 @@ internal sealed record DesignerCatalogModel(EquatableArray<DesignerControlModel>
     private sealed class Builder(Compilation compilation, INamedTypeSymbol visual)
     {
         private readonly INamedTypeSymbol? _visualList = compilation.GetTypeByMetadataName("XenoAtom.Terminal.UI.Collections.VisualList`1");
-        private readonly INamedTypeSymbol? _bindable = compilation.GetTypeByMetadataName("XenoAtom.Terminal.UI.BindableAttribute");
+        private readonly INamedTypeSymbol? _bindable = compilation.GetTypeByMetadataName(TerminalUiGenerator.BindableAttributeMetadataName);
         private readonly List<INamedTypeSymbol> _registered = [];
         private readonly List<(INamedTypeSymbol Type, string Member)> _excluded = [];
         private readonly Dictionary<string, DesignerControlModel> _controls = new(StringComparer.Ordinal);

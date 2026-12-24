@@ -320,7 +320,7 @@ public sealed partial class Popup : Visual, IModalVisual
 
         // The scroll viewer measures the content with other constraints and overwrites its desired size, both when it is measured
         // and when it is arranged. Arrange starts from this size, so that arranging again gives the same popup.
-        _measuredContentSize = _content?.Measure(contentConstraints).Natural ?? default;
+        _measuredContentSize = Content?.Measure(contentConstraints).Natural ?? default;
         _scrollViewer.Measure(contentConstraints);
 
         return SizeHints.Flex(
@@ -343,7 +343,7 @@ public sealed partial class Popup : Visual, IModalVisual
         var style = GetStyle<PopupStyle>();
         var padding = style.Padding;
 
-        var content = _content;
+        var content = Content;
         var contentDesired = _measuredContentSize;
 
         void RemeasureContentForPopupWidth(int popupWidth)

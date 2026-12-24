@@ -89,16 +89,18 @@ Every phase: failing tests first, implementation, docs, Release build and full t
 
 ### Phase 5: primitives instead of version counters
 
-- [ ] Version counters replaced: `InteractionVersion` in 4 text controls, `ColumnWidthVersion` and `RowHeightsVersion` in `DataGridControl`
-- [ ] Discarded reads `_ = X;` removed where the value is read anyway
-- [ ] Docs: suppression helpers and custom controls in `binding.md`, specs of the controls that name a version counter
+- [x] Version counters replaced: `InteractionVersion` in 4 text controls, `ColumnWidthVersion` and `RowHeightsVersion` in `DataGridControl`
+- [x] The same for `ActiveMatchVersion`, `ResultsVersion` in `CommandPalette`, `SyntaxVisualVersion` in `CodeEditor` and `TextEditorCore.Version`
+- [x] Discarded reads `_ = X;` removed where the value is read anyway
+- [x] Docs: suppression helpers and custom controls in `binding.md`, specs of the controls that name a version counter
 - [ ] Review
 
 ### Phase 6: diagnostics
 
-- [ ] Debug overlay: layout passes, and the property and reader that keep a layout from settling
-- [ ] Exception text names the phase and the visual
-- [ ] Analyzer: backing field read, or `x++` on a bindable, in layout code
+- [x] Debug overlay and `TerminalFrameDiagnostics`: layout passes, and the property and reader that keep a layout from settling
+- [x] Exception text names the phase and the visual
+- [x] Analyzer: backing field read (`XATUI010`), or `x++` on a bindable (`XATUI011`), in layout code
+- [x] The reads that it finds in `Header`, `Footer`, `StatusBar`, `Popup` and `RadioButton`
 - [ ] Review
 
 ### Phase 7: final verification
@@ -128,6 +130,9 @@ Every phase: failing tests first, implementation, docs, Release build and full t
 - A visual that changes its own children while it is measured or arranged lays them out itself. Any other change of the tree during a pass repeats the pass.
 
 - `ScrollViewer` writes its offsets while it is arranged, no longer after the pass. When `VerticalOffset` is bound to a state that the arrange of a parent has read, that write is refused, as any other.
+- The state of a control that a selection, a search or a caret holds is tracked, so that other visuals can show it. The selection of a text is a bindable tuple; caches use a `LayoutTrigger`.
+- A command that an update may call, such as `AppendLine`, does not make the update depend on what the command itself reads.
+- The analyzer looks at the body of a phase only. It reports what throws or is lost for certain, not every possible case.
 
 ## Review log
 
