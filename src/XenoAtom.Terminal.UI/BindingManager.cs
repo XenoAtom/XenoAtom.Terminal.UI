@@ -71,6 +71,9 @@ public sealed class BindingManager
     private object? _synchronizedOwner;
     private BindingAccessor? _synchronizedAccessor;
 
+    // The bound values that the check of a write has been through.
+    private HashSet<Binding>? _verifiedBoundValues;
+
     /// <summary>
     /// Gets the number of writes notified so far on this thread. It orders the writes and the runs that read them.
     /// </summary>
@@ -142,16 +145,24 @@ public sealed class BindingManager
         var isTracked = owner is not IVisualElement { App: null } && Volatile.Read(ref _suppressWriteTrackingCount) == 0;
 
         // The source of a bound value has changed already, and its write was refused if this one had to be.
-        _ = _boundSubscriptions.TryGetValue(owner, out var boundValues);
+        var boundValues = GetBoundValues(owner);
         var isSynchronized = ReferenceEquals(owner, _synchronizedOwner) && ReferenceEquals(accessor, _synchronizedAccessor);
-        if (!isSynchronized)
+        if (!isSynchronized && (tracking is not null || boundValues is not null))
         {
             VerifyWrite(isTracked ? tracking : null, binding, boundValues);
         }
 
-        if (tracking is not null && value is Visual)
+        if (tracking is not null)
         {
-            tracking.RegisterPlacement(owner, value);
+            if (backingField is Visual)
+            {
+                tracking.UnregisterPlacement(backingField);
+            }
+
+            if (value is Visual)
+            {
+                tracking.RegisterPlacement(owner, value);
+            }
         }
 
         backingField = value;
@@ -174,16 +185,25 @@ public sealed class BindingManager
     /// <exception cref="InvalidOperationException">
     /// The running scope may not write the value or one that is bound to it, or a bound one belongs to another thread.
     /// </exception>
-    private static void VerifyWrite(TrackingContext? tracking, Binding binding, SourceOwnerSubscriptions? boundValues)
+    private void VerifyWrite(TrackingContext? tracking, Binding binding, SourceOwnerSubscriptions? boundValues)
     {
         tracking?.VerifyWrite(binding);
-        if (boundValues is not null)
+        if (boundValues is null)
         {
-            VerifyWriteOfBoundValues(tracking, binding, boundValues, depth: 0);
+            return;
+        }
+
+        try
+        {
+            VerifyWriteOfBoundValues(tracking, binding, boundValues);
+        }
+        finally
+        {
+            _verifiedBoundValues?.Clear();
         }
     }
 
-    private static void VerifyWriteOfBoundValues(TrackingContext? tracking, Binding source, SourceOwnerSubscriptions subscriptions, int depth)
+    private void VerifyWriteOfBoundValues(TrackingContext? tracking, Binding source, SourceOwnerSubscriptions subscriptions)
     {
         for (var i = 0; subscriptions.TryGetTarget(source.Accessor, i, out var target); i++)
         {
@@ -197,18 +217,45 @@ public sealed class BindingManager
             tracking?.VerifyWrite(binding);
 
             // Values can be bound in a circle.
-            const int MaxDepth = 16;
-            if (depth < MaxDepth && _boundSubscriptions.TryGetValue(targetOwner, out var nested))
+            if (GetBoundValues(targetOwner) is { } nested && (_verifiedBoundValues ??= new(BindingReferenceComparer.Instance)).Add(binding))
             {
-                VerifyWriteOfBoundValues(tracking, binding, nested, depth + 1);
+                VerifyWriteOfBoundValues(tracking, binding, nested);
             }
         }
     }
 
     /// <summary>
+    /// Checks a write that its owner is about to notify, for an owner that changes several values at once.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">
+    /// The running scope may not write the value or one that is bound to it, or one of them belongs to another thread.
+    /// </exception>
+    internal void VerifyWrite(object owner, BindingAccessor accessor)
+    {
+        VerifyWriteAccess(owner, accessor);
+        VerifyWrite(Volatile.Read(ref _suppressWriteTrackingCount) == 0 ? _tracking : null, new Binding(owner, accessor), GetBoundValues(owner));
+    }
+
+    /// <summary>
+    /// Gets a value indicating whether another value follows a bindable value.
+    /// </summary>
+    internal static bool HasBoundValues(object owner, BindingAccessor accessor)
+        => GetBoundValues(owner) is { } boundValues && boundValues.TryGetTarget(accessor, 0, out _);
+
+    private static SourceOwnerSubscriptions? GetBoundValues(object owner)
+        => owner is not Threading.DispatcherObject { IsBindingSource: false } && _boundSubscriptions.TryGetValue(owner, out var boundValues)
+            ? boundValues
+            : null;
+
+    /// <summary>
     /// Records that the running scope stores an element in a property or a list of another one.
     /// </summary>
     internal void RegisterPlacement(object owner, object element) => _tracking?.RegisterPlacement(owner, element);
+
+    /// <summary>
+    /// Records that the running scope takes an element out of a property or a list.
+    /// </summary>
+    internal void UnregisterPlacement(object element) => _tracking?.UnregisterPlacement(element);
 
     /// <summary>
     /// Gets the scope of an element that is being created.
@@ -509,7 +556,7 @@ public sealed class BindingManager
         VerifyWriteAccess(owner, accessor);
 
         var binding = new Binding(owner, accessor);
-        _ = _boundSubscriptions.TryGetValue(owner, out var boundValues);
+        var boundValues = GetBoundValues(owner);
         if (Volatile.Read(ref _suppressWriteTrackingCount) != 0)
         {
             boundValues?.Propagate(binding);
@@ -568,6 +615,11 @@ public sealed class BindingManager
         if (sourceBinding.IsEmpty)
         {
             return;
+        }
+
+        if (sourceBinding.Owner is Threading.DispatcherObject source)
+        {
+            source.IsBindingSource = true;
         }
 
         var subscriptions = _boundSubscriptions.GetOrCreateValue(sourceBinding.Owner);
@@ -841,6 +893,8 @@ public sealed class BindingManager
                 (_placedElements ??= new(ReferenceEqualityComparer.Instance)).Add(element);
             }
         }
+
+        public void UnregisterPlacement(object element) => _placedElements?.Remove(element);
 
         public RunProducts? GetProducts()
         {

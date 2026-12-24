@@ -109,7 +109,7 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
             BeginChange();
             // The new item first: when it is refused (a visual that already has a parent), the old one stays in place.
             AttachItem(value);
-            _onRemoving?.Invoke(old);
+            DetachItem(old);
 
             _items[index] = value;
             BindingManager.Current.NotifyListChanged(_owner, _accessor);
@@ -190,13 +190,7 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
         }
 
         BeginChange();
-        if (_onRemoving is not null)
-        {
-            for (var i = 0; i < _items.Count; i++)
-            {
-                _onRemoving(_items[i]);
-            }
-        }
+        DetachItems(0, _items.Count);
 
         _items.Clear();
         BindingManager.Current.NotifyListChanged(_owner, _accessor);
@@ -266,7 +260,7 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
     {
         var item = _items[index];
         BeginChange();
-        _onRemoving?.Invoke(item);
+        DetachItem(item);
         _items.RemoveAt(index);
         BindingManager.Current.NotifyListChanged(_owner, _accessor);
     }
@@ -292,13 +286,7 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
         }
 
         BeginChange();
-        if (_onRemoving is not null)
-        {
-            for (var i = 0; i < count; i++)
-            {
-                _onRemoving(_items[index + i]);
-            }
-        }
+        DetachItems(index, count);
 
         _items.RemoveRange(index, count);
         BindingManager.Current.NotifyListChanged(_owner, _accessor);
@@ -333,13 +321,7 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
             return;
         }
 
-        if (_onRemoving is not null)
-        {
-            for (var i = 0; i < _items.Count; i++)
-            {
-                _onRemoving(_items[i]);
-            }
-        }
+        DetachItems(0, _items.Count);
 
         _items.Clear();
         unchecked
@@ -368,6 +350,29 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
         }
 
         _onAdding?.Invoke(item);
+    }
+
+    private void DetachItem(T item)
+    {
+        if (item is IVisualElement)
+        {
+            BindingManager.Current.UnregisterPlacement(item);
+        }
+
+        _onRemoving?.Invoke(item);
+    }
+
+    private void DetachItems(int index, int count)
+    {
+        if (_onRemoving is null && !BindingManager.Current.IsTracking)
+        {
+            return;
+        }
+
+        for (var i = 0; i < count; i++)
+        {
+            DetachItem(_items[index + i]);
+        }
     }
 
     /// <summary>

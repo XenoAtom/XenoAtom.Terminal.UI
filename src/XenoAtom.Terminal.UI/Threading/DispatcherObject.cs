@@ -98,6 +98,11 @@ public abstract class DispatcherObject : ITrackedElement
     /// </summary>
     internal bool HasOutsideReaders { get; private protected set; }
 
+    /// <summary>
+    /// Gets or sets a value indicating whether another value has been bound to one of this object.
+    /// </summary>
+    internal bool IsBindingSource { get; set; }
+
     private Dispatcher.Ownership? Unowned => _followsOwnerVisual ? VisualElementOwner : null;
 
     /// <summary>

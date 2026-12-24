@@ -227,6 +227,69 @@ public sealed class UnattachedElementTests
     }
 
     [TestMethod]
+    [DynamicData(nameof(Removals))]
+    public void Factory_DependsOnAnExistingControlThatItTakesOutAgain(string name, Func<Switch, Visual, Visual> place)
+    {
+        var existing = new Switch();
+        using var app = new LayoutTestApp(new ComputedVisual(() => place(existing, new TextBlock(existing.IsOn ? "on" : "off"))));
+
+        existing.IsOn = true;
+        app.Settle();
+
+        Assert.AreEqual("on", app.Row(0), name);
+    }
+
+    public static IEnumerable<object[]> Removals
+    {
+        get
+        {
+            yield return Removal("content of a viewer", (existing, label) => new ScrollViewer(existing) { Content = label });
+            yield return Removal("child removed", (existing, label) =>
+            {
+                var stack = new VStack(existing, label);
+                stack.Children.Remove(existing);
+                return stack;
+            });
+            yield return Removal("child replaced", (existing, label) =>
+            {
+                var stack = new VStack(existing);
+                stack.Children[0] = label;
+                return stack;
+            });
+            yield return Removal("children cleared", (existing, label) =>
+            {
+                var stack = new VStack(existing);
+                stack.Children.Clear();
+                stack.Children.Add(label);
+                return stack;
+            });
+
+            static object[] Removal(string name, Func<Switch, Visual, Visual> place) => [name, place];
+        }
+    }
+
+    [TestMethod]
+    public void Factory_DependsOnAnExistingControlThatHasLeftWhatItCreated()
+    {
+        var builds = 0;
+        var existing = new Switch();
+        ScrollViewer? viewer = null;
+        using var app = new LayoutTestApp(new ComputedVisual(() =>
+        {
+            builds++;
+            _ = existing.IsOn;
+            return viewer = new ScrollViewer(existing);
+        }));
+        viewer!.Content = null;
+        app.Settle();
+
+        existing.IsOn = true;
+        app.Settle();
+
+        Assert.AreEqual(2, builds);
+    }
+
+    [TestMethod]
     [DynamicData(nameof(ElementPlacements))]
     public void Factory_DoesNotDependOnAnExistingElementThatItPlacesInWhatItCreates(string name, Func<object?> read, Func<Visual> place, Action change)
     {
@@ -473,6 +536,9 @@ public sealed class UnattachedElementTests
         Assert.AreEqual(page, copy);
         copy.IsEnabled = false;
         Assert.IsFalse(enabled.Value);
+        enabled.Value = true;
+        Assert.IsTrue(page.IsEnabled);
+        Assert.IsTrue(copy.IsEnabled);
     }
 
     [TestMethod]

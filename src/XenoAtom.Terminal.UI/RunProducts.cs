@@ -28,7 +28,7 @@ internal sealed class RunProducts(CreationScope scope, HashSet<Binding> unattach
 
         for (var element = binding.Owner as ITrackedElement; element is not null; element = element.Container)
         {
-            if (scope.HasCreated(element) || placedElements?.Contains(element) == true)
+            if (scope.HasCreated(element) || (placedElements?.Contains(element) == true && !HasLeft(element)))
             {
                 return true;
             }
@@ -36,4 +36,7 @@ internal sealed class RunProducts(CreationScope scope, HashSet<Binding> unattach
 
         return false;
     }
+
+    // One that has yet to be attached is where the run has put it.
+    private static bool HasLeft(ITrackedElement element) => element is Visual { HasBeenAttached: true, Parent: null };
 }

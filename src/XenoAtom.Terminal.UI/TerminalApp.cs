@@ -2135,11 +2135,14 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
 
         foreach (var binding in reads)
         {
-            if (binding.Owner is DispatcherObject and IVisualElement
-                && !ReferenceEquals(binding.Owner, visual)
-                && IsReadFromOutside((ITrackedElement)binding.Owner, visual, kind))
+            // A part of a visual, such as its scroll model, is no dispatcher object: it belongs to the thread of the visual.
+            if (binding.Owner is IVisualElement and ITrackedElement element
+                && !ReferenceEquals(element, visual)
+                && (element as DispatcherObject ?? element.Container as DispatcherObject) is { } owner
+                && !ReferenceEquals(owner, visual)
+                && IsReadFromOutside(element, visual, kind))
             {
-                ((DispatcherObject)binding.Owner).AddOutsideReader();
+                owner.AddOutsideReader();
             }
         }
     }

@@ -254,6 +254,44 @@ public sealed class BindingManagerTrackingTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void WriteOfTheFirstOfManyBoundValues_IsRefusedAsAWhole(bool onAnotherThread)
+    {
+        var chain = Enumerable.Range(0, 40).Select(static _ => new State<int>(0)).ToArray();
+        for (var i = 1; i < chain.Length; i++)
+        {
+            chain[i].BindValue(chain[i - 1]);
+        }
+
+        using var app = new LayoutTestApp(new TextBlock(() => $"{chain[^1].Value}"));
+        if (onAnotherThread)
+        {
+            TestThreads.Run(() => Assert.Throws<InvalidOperationException>(() => chain[0].Value = 1));
+        }
+        else
+        {
+            using var session = BindingManager.Current.StartTracking();
+            _ = chain[^1].Value;
+            Assert.Throws<InvalidOperationException>(() => chain[0].Value = 1);
+        }
+
+        Assert.IsTrue(chain.All(static state => state.Value == 0));
+    }
+
+    [TestMethod]
+    public void WriteOfAValueBoundInACircle_EndsAtTheFirstOne()
+    {
+        var (first, second) = (new State<int>(0), new State<int>(0));
+        second.BindValue(first);
+        BindingManager.Current.RegisterBoundValue(first, State<int>.Accessor.Value, second, static (_, _) => { });
+
+        first.Value = 1;
+
+        Assert.AreEqual(1, second.Value);
+    }
+
+    [TestMethod]
     public void ScopeOpenedUnderSuppression_TracksItsOwnReads()
     {
         // As when a command, which its caller does not want to depend on, measures a visual.

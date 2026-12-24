@@ -30,19 +30,21 @@ public sealed partial record class TabPage : IVisualElement, ITrackedElement
     private TabPage(TabPage original)
     {
         _createdIn = CreationScope.Current;
+        _header = original._header;
+        _content = original._content;
+        _isEnabled = original._isEnabled;
+        _showCloseButton = original._showCloseButton;
+        _data = original._data;
+        BindHeader(original._headerBound);
+        BindContent(original._contentBound);
+        BindIsEnabled(original._isEnabledBound);
+        BindShowCloseButton(original._showCloseButtonBound);
+        BindData(original._dataBound);
+
+        // After the bindings, which check the header and the content against those of the owner.
         _owner = original._owner;
         _oldHeader = original._oldHeader;
         _oldContent = original._oldContent;
-        _header = original._header;
-        _headerBound = original._headerBound;
-        _content = original._content;
-        _contentBound = original._contentBound;
-        _isEnabled = original._isEnabled;
-        _isEnabledBound = original._isEnabledBound;
-        _showCloseButton = original._showCloseButton;
-        _showCloseButtonBound = original._showCloseButtonBound;
-        _data = original._data;
-        _dataBound = original._dataBound;
         RequestClosing = original.RequestClosing;
         Closed = original.Closed;
     }
