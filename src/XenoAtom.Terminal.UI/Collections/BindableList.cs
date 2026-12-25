@@ -111,13 +111,13 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
                 return;
             }
 
-            BeginChange();
+            VerifyCanChange();
             // The new item first: when it is refused (a visual that already has a parent), the old one stays in place.
             AttachItem(value);
             DetachItem(old);
 
             _items[index] = value;
-            BindingManager.Current.NotifyListChanged(_owner, _accessor);
+            EndChange();
         }
     }
 
@@ -129,9 +129,9 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
             ArgumentNullException.ThrowIfNull(item);
         }
 
-        BeginChange();
+        VerifyCanChange();
         AddItem(item);
-        BindingManager.Current.NotifyListChanged(_owner, _accessor);
+        EndChange();
     }
 
     /// <summary>
@@ -168,11 +168,11 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
             return;
         }
 
-        BeginChange();
+        VerifyCanChange();
         DetachItems(0, _items.Count);
 
         _items.Clear();
-        BindingManager.Current.NotifyListChanged(_owner, _accessor);
+        EndChange();
     }
 
     /// <inheritdoc />
@@ -215,10 +215,10 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
             ArgumentNullException.ThrowIfNull(item);
         }
 
-        BeginChange();
+        VerifyCanChange();
         AttachItem(item);
         _items.Insert(index, item);
-        BindingManager.Current.NotifyListChanged(_owner, _accessor);
+        EndChange();
     }
 
     /// <inheritdoc />
@@ -238,10 +238,10 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
     public void RemoveAt(int index)
     {
         var item = _items[index];
-        BeginChange();
+        VerifyCanChange();
         DetachItem(item);
         _items.RemoveAt(index);
-        BindingManager.Current.NotifyListChanged(_owner, _accessor);
+        EndChange();
     }
 
     /// <summary>
@@ -264,11 +264,11 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
             throw new ArgumentException("The specified index and count do not denote a valid range.", nameof(count));
         }
 
-        BeginChange();
+        VerifyCanChange();
         DetachItems(index, count);
 
         _items.RemoveRange(index, count);
-        BindingManager.Current.NotifyListChanged(_owner, _accessor);
+        EndChange();
     }
 
     /// <summary>
@@ -283,11 +283,11 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
             return;
         }
 
-        BeginChange();
+        VerifyCanChange();
         var item = _items[oldIndex];
         _items.RemoveAt(oldIndex);
         _items.Insert(newIndex, item);
-        BindingManager.Current.NotifyListChanged(_owner, _accessor);
+        EndChange();
     }
 
     void IDynamicUpdateResettable.ResetForDynamicUpdate() => ResetForDynamicUpdate();
@@ -311,18 +311,24 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
     }
 
     // Before anything changes: a list that belongs to another thread stays as it was.
-    private void BeginChange()
+    private void VerifyCanChange()
     {
         BindingManager.VerifyWriteAccess(_owner, _accessor);
+    }
+
+    private void EndChange()
+    {
         unchecked
         {
             _version++;
         }
+
+        BindingManager.Current.NotifyListChanged(_owner, _accessor);
     }
 
     private void AddItems(IEnumerable<T> items)
     {
-        BeginChange();
+        VerifyCanChange();
         var isChanged = false;
         try
         {
@@ -337,7 +343,7 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
             // The items before one that fails stay in the list.
             if (isChanged)
             {
-                BindingManager.Current.NotifyListChanged(_owner, _accessor);
+                EndChange();
             }
         }
     }

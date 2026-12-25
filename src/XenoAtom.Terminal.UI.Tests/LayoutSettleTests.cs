@@ -346,6 +346,37 @@ public sealed class LayoutSettleTests
     }
 
     [TestMethod]
+    [DataRow("nothing")]
+    [DataRow("failure")]
+    [DataRow("refused")]
+    public void ListThatReceivesNothing_KeepsItsVersion(string kind)
+    {
+        var list = new BindableList<string>(new object(), "Items", onAdding: _ => throw new OperationCanceledException());
+        using var app = new LayoutTestApp(new TextBlock(() => $"version {list.Version}"), 30, 4);
+        var version = list.Version;
+
+        switch (kind)
+        {
+            case "nothing":
+                list.AddRange(Enumerable.Range(0, 0).Select(static i => $"{i}"));
+                break;
+            case "failure":
+                Assert.Throws<OperationCanceledException>(() => list.AddRange(Enumerable.Range(0, 1).Select(GetItem)));
+                break;
+            case "refused":
+                Assert.Throws<OperationCanceledException>(() => list.Add("item"));
+                Assert.Throws<OperationCanceledException>(() => list.Insert(0, "item"));
+                break;
+        }
+
+        app.Settle();
+        Assert.AreEqual(version, list.Version);
+        Assert.AreEqual($"version {version}", app.Row(0));
+
+        static string GetItem(int index) => throw new OperationCanceledException();
+    }
+
+    [TestMethod]
     public void ListChangedByAChild_MeasuresTheParentThatReadIt()
     {
         var items = new BindableList<string>();
