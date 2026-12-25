@@ -407,6 +407,28 @@ public sealed class LayoutSettleTests
     }
 
     [TestMethod]
+    public void ListThatRefusesAnIndex_StaysAsItWas()
+    {
+        var text = new TextBlock("new");
+        var stack = new VStack(new TextBlock("first"), new TextBlock("second"));
+        using var app = new LayoutTestApp(stack, 30, 4);
+        var version = stack.Children.Version;
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => stack.Children.Move(0, 2));
+        Assert.Throws<ArgumentOutOfRangeException>(() => stack.Children.Move(0, -1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => stack.Children.Move(2, 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => stack.Children.Insert(3, text));
+        Assert.Throws<ArgumentOutOfRangeException>(() => stack.Children.Insert(-1, text));
+
+        app.Settle();
+        Assert.HasCount(2, stack.Children);
+        Assert.AreEqual(version, stack.Children.Version);
+        Assert.IsNull(text.Parent);
+        Assert.AreEqual("first", app.Row(0));
+        Assert.AreEqual("second", app.Row(1));
+    }
+
+    [TestMethod]
     public void ListChangedByAChild_MeasuresTheParentThatReadIt()
     {
         var items = new BindableList<string>();

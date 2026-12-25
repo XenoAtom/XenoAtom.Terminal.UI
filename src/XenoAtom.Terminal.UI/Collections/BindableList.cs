@@ -215,6 +215,9 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
             ArgumentNullException.ThrowIfNull(item);
         }
 
+        ArgumentOutOfRangeException.ThrowIfNegative(index);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(index, _items.Count);
+
         VerifyCanChange();
         AttachItem(item);
         _items.Insert(index, item);
@@ -276,12 +279,18 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
     /// </summary>
     /// <param name="oldIndex">The old index.</param>
     /// <param name="newIndex">The new index.</param>
+    /// <exception cref="ArgumentOutOfRangeException">The indexes differ and one is not that of an item. The list stays as it was.</exception>
     public void Move(int oldIndex, int newIndex)
     {
         if (oldIndex == newIndex)
         {
             return;
         }
+
+        ArgumentOutOfRangeException.ThrowIfNegative(oldIndex);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(oldIndex, _items.Count);
+        ArgumentOutOfRangeException.ThrowIfNegative(newIndex);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(newIndex, _items.Count);
 
         VerifyCanChange();
         var item = _items[oldIndex];
