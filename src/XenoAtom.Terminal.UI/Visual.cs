@@ -482,17 +482,11 @@ public abstract partial class Visual : DispatcherObject, IVisualElement, ITracke
             throw new InvalidOperationException("The visual is not a child of this visual.");
         }
 
-        var isInApp = child.App is not null;
-        if (isInApp)
-        {
-            child.DetachFromApp();
-        }
+        child.DetachTreeFromApp();
 
+        // Once, and not before the parent is gone: a control can measure the child again as soon as it leaves the app.
         child.Parent = null;
-        if (!isInApp)
-        {
-            child.NotifyPlaceWatchers();
-        }
+        child.NotifyPlaceWatchers();
 
         InvalidateMeasure();
     }
@@ -1038,7 +1032,16 @@ public abstract partial class Visual : DispatcherObject, IVisualElement, ITracke
         }
     }
 
+    /// <summary>
+    /// Detaches the root of an app, or a visual whose parent leaves the app, and everything that it contains.
+    /// </summary>
     internal void DetachFromApp()
+    {
+        DetachTreeFromApp();
+        NotifyPlaceWatchers();
+    }
+
+    private void DetachTreeFromApp()
     {
         if (App is not { } app)
         {
@@ -1092,7 +1095,6 @@ public abstract partial class Visual : DispatcherObject, IVisualElement, ITracke
             app.UnregisterDependencies(this);
 
             app.Ownership.Detach(this);
-            NotifyPlaceWatchers();
 
             OnDetachedFromApp(app);
         }

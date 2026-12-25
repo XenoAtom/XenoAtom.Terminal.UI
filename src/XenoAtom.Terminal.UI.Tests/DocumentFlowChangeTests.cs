@@ -339,6 +339,28 @@ public sealed class DocumentFlowChangeTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void Hidden_Block_Has_The_Right_Styles_When_The_Flow_Scrolls_While_Its_Visual_Leaves_Its_Parent(bool isNested)
+    {
+        var flow = CreateFlow();
+        flow.SetStyle(new HeightStyle(4));
+        var visual = new StyledVisual();
+        visual.Detached = () => flow.ScrollToItem(2);
+        AddRows(flow, 39);
+        flow.Items.Add(CreateItem(new FlowDocument().Add(visual)));
+        var place = new VStack(isNested ? new VStack(visual) : visual);
+        place.SetStyle(new HeightStyle(2));
+        using var app = new LayoutTestApp(new VStack(flow.MaxHeight(Height), place), Width, 3 * Height);
+        Assert.AreEqual(39 + 2, flow.Scroll.ExtentHeight);
+
+        place.Children.Clear();
+        app.Settle();
+
+        Assert.AreEqual(39 + (isNested ? 1 : 4), flow.Scroll.ExtentHeight);
+    }
+
+    [TestMethod]
     public void Visual_In_The_View_Keeps_Its_Layout_When_Another_Flow_Measures_It()
     {
         var text = new TextBlock("aaaa bbbb cccc dddd eeee") { Wrap = true };
@@ -1063,6 +1085,10 @@ public sealed class DocumentFlowChangeTests
 
     private sealed class StyledVisual : Visual
     {
+        public Action? Detached { get; set; }
+
+        protected override void OnDetachedFromApp(TerminalApp app) => Detached?.Invoke();
+
         protected override SizeHints MeasureCore(in LayoutConstraints constraints)
             => SizeHints.Fixed(new Size(1, GetStyle<HeightStyle>().Height));
     }
