@@ -2108,8 +2108,9 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
     /// earlier one ends that: a visual that measures a child, changes it and measures it again would never settle.
     /// </para>
     /// </remarks>
+    /// <param name="isArranged">Whether the pass has arranged the visuals already.</param>
     /// <returns>What has to run again.</returns>
-    private LayoutImpact MarkOutdatedMeasures()
+    private LayoutImpact MarkOutdatedMeasures(bool isArranged)
     {
         if (_measuresBeforeChange.Count == 0)
         {
@@ -2127,7 +2128,8 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
             if (!IsOutdated(visual, before))
             {
                 // It has been measured again. When its size is the same, what contains it can have no other reason to arrange it again.
-                if (visual.IsArrangeDirty)
+                // A visual that Arrange has only measured, to learn a size, stays as it is.
+                if (visual.IsArrangeDirty && (!isArranged || visual.IsArrangedInPass(LayoutPass)))
                 {
                     visual.MarkArrangeDirty();
                     if (impact == LayoutImpact.None)
@@ -2466,7 +2468,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
                 }
 
                 var impact = ApplyBindingWrites();
-                settled = MarkOutdatedMeasures() == LayoutImpact.None && impact == LayoutImpact.None && !needsMeasure;
+                settled = MarkOutdatedMeasures(isArranged: true) == LayoutImpact.None && impact == LayoutImpact.None && !needsMeasure;
                 if (!needsMeasure && _layoutRepeatCause.Impact != LayoutImpact.None)
                 {
                     repeatCause = _layoutRepeatCause;
@@ -2503,7 +2505,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
         bool NeedsMeasure()
         {
             var impact = ApplyBindingWrites();
-            return MarkOutdatedMeasures() == LayoutImpact.Measure || impact == LayoutImpact.Measure;
+            return MarkOutdatedMeasures(isArranged: false) == LayoutImpact.Measure || impact == LayoutImpact.Measure;
         }
     }
 
