@@ -73,6 +73,47 @@ public sealed class LayoutSettleTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void VisualMeasuredAgainInArrange_WithTheSameSize_IsArrangedAgain(bool isArrangedBefore)
+    {
+        var source = new State<int>(3);
+        var isChanged = false;
+        var measured = 0;
+        var arranged = 0;
+        var reader = new Bar(
+            () =>
+            {
+                measured = source.Value;
+                return new Size(10, 1);
+            },
+            () => arranged = measured);
+        var root = new Host(reader, static (child, constraints) => child.Measure(constraints).Natural, (child, bounds) =>
+        {
+            if (isArrangedBefore)
+            {
+                child.Arrange(bounds);
+            }
+
+            if (!isChanged)
+            {
+                isChanged = true;
+                source.Value = 7;
+                child.Measure(LayoutConstraints.FromMaxSize(new Size(bounds.Width, bounds.Height)));
+            }
+
+            if (!isArrangedBefore)
+            {
+                child.Arrange(bounds);
+            }
+        });
+        using var app = new LayoutTestApp(root, 30, 4);
+
+        Assert.AreEqual(7, arranged);
+        Assert.IsLessThanOrEqualTo(2, app.App.LastLayoutPassCount);
+    }
+
+    [TestMethod]
     public void VisualMeasuredAgainAfterAWrite_WithTheSameSize_IsArrangedAgain()
     {
         var source = new State<int>(3);

@@ -64,7 +64,7 @@ A layout runs Measure, then Arrange, on the whole tree. Visuals that missed noth
 1. After Measure, the writes made so far are applied. When a Measure or an earlier phase missed one, the pass starts again.
 2. After Arrange, they are applied again. When a run missed one, another pass follows.
 3. A size that a parent used and that changed later in the same pass counts as missed too, and so does a change of the tree
-   made by another visual.
+   made by another visual. When the size stays the same, a visual that was measured again is only arranged again.
 4. After 8 passes the layout is drawn as it is. It is tried once more in the next frame, then waits for the next change.
    Drawing runs no dynamic update and no `PrepareChildren()`, so a layout that does not settle cannot keep the app busy.
 

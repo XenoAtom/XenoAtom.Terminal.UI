@@ -2102,15 +2102,15 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
     /// earlier one ends that: a visual that measures a child, changes it and measures it again would never settle.
     /// </para>
     /// </remarks>
-    /// <returns><see langword="true"/> when a visual was marked.</returns>
-    private bool MarkOutdatedMeasures()
+    /// <returns>What has to run again.</returns>
+    private LayoutImpact MarkOutdatedMeasures()
     {
         if (_measuresBeforeChange.Count == 0)
         {
-            return false;
+            return LayoutImpact.None;
         }
 
-        var marked = false;
+        var impact = LayoutImpact.None;
         foreach (var (visual, before) in _measuresBeforeChange)
         {
             if (!ReferenceEquals(visual.App, this))
@@ -2124,18 +2124,23 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
                 if (visual.IsArrangeDirty)
                 {
                     visual.MarkArrangeDirty();
+                    if (impact == LayoutImpact.None)
+                    {
+                        impact = LayoutImpact.Arrange;
+                        RecordLayoutRepeat(impact, visual, default, DependencyKind.Arrange);
+                    }
                 }
 
                 continue;
             }
 
             visual.MarkMeasureDirty();
-            marked = true;
+            impact = LayoutImpact.Measure;
             RecordLayoutRepeat(LayoutImpact.Measure, visual, default, DependencyKind.Measure, before.User);
         }
 
         _measuresBeforeChange.Clear();
-        return marked;
+        return impact;
 
         bool IsOutdated(Visual visual, MeasuresBeforeChange before)
             => visual.IsMeasureDirty
@@ -2455,7 +2460,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
                 }
 
                 var impact = ApplyBindingWrites();
-                settled = !MarkOutdatedMeasures() && impact == LayoutImpact.None && !needsMeasure;
+                settled = MarkOutdatedMeasures() == LayoutImpact.None && impact == LayoutImpact.None && !needsMeasure;
                 if (!needsMeasure && _layoutRepeatCause.Impact != LayoutImpact.None)
                 {
                     repeatCause = _layoutRepeatCause;
@@ -2492,7 +2497,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
         bool NeedsMeasure()
         {
             var impact = ApplyBindingWrites();
-            return MarkOutdatedMeasures() || impact == LayoutImpact.Measure;
+            return MarkOutdatedMeasures() == LayoutImpact.Measure || impact == LayoutImpact.Measure;
         }
     }
 
