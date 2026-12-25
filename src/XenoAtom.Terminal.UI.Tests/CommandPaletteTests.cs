@@ -1101,6 +1101,7 @@ public sealed class CommandPaletteTests
     [DataRow("focus removed")]
     [DataRow("focus moved")]
     [DataRow("target removed")]
+    [DataRow("target removed without a list")]
     [DataRow("local command replaced")]
     [DataRow("global command replaced")]
     [DataRow("nothing")]
@@ -1111,7 +1112,8 @@ public sealed class CommandPaletteTests
         var focused = new TextBox("text");
         var target = new VStack(focused);
         var otherPlace = new VStack();
-        var root = new VStack(target, otherPlace);
+        var slot = new Slot(target);
+        var root = new VStack(slot, otherPlace);
         var command = CreateCommand("Hello", _ => invoked += "Hello");
         var palette = new CommandPalette();
         using var app = new LayoutTestApp(root, 60, 14);
@@ -1155,7 +1157,10 @@ public sealed class CommandPaletteTests
                     otherPlace.Children.Add(focused);
                     break;
                 case "target removed":
-                    root.Children.Remove(target);
+                    root.Children.Remove(slot);
+                    break;
+                case "target removed without a list":
+                    slot.Clear();
                     break;
                 case "local command replaced":
                 case "global command replaced":
@@ -1218,6 +1223,32 @@ public sealed class CommandPaletteTests
         app.Settle();
         app.SendKey(TerminalKey.Enter);
         Assert.AreEqual("Hello", invoked);
+    }
+
+    /// <summary>A control that has a child without a bindable property.</summary>
+    private sealed class Slot : Visual
+    {
+        private Visual? _child;
+
+        public Slot(Visual child)
+        {
+            _child = child;
+            AttachChild(child);
+        }
+
+        protected override int ChildrenCount => _child is null ? 0 : 1;
+
+        protected override Visual GetChild(int index) => _child!;
+
+        public void Clear()
+        {
+            DetachChild(_child!);
+            _child = null;
+        }
+
+        protected override SizeHints MeasureCore(in LayoutConstraints constraints) => _child?.Measure(constraints) ?? SizeHints.Fixed(Size.Zero);
+
+        protected override void ArrangeCore(in Rectangle finalRect) => _child?.Arrange(finalRect);
     }
 
     private static LayoutTestApp OpenPalette(CommandPalette palette, bool isInWindow, params Command[] commands)

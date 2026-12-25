@@ -82,9 +82,14 @@ public sealed class BindingManager
     private HashSet<Binding>? _verifiedBoundValues;
 
     /// <summary>
-    /// Gets the number of writes notified so far on this thread. It orders the writes and the runs that read them.
+    /// Gets the number of changes noticed so far on this thread. It orders the writes and the runs that read them.
     /// </summary>
     internal long Clock => _clock;
+
+    /// <summary>
+    /// Counts a change that is not the write of a value, such as one of the visual tree.
+    /// </summary>
+    internal void AdvanceClock() => _clock++;
 
     /// <summary>
     /// Gets the stamp of the tracking scope that is about to end: the last value of <see cref="Clock"/> at which everything that

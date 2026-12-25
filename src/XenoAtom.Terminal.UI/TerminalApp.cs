@@ -1432,6 +1432,8 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
     /// </param>
     internal void RequestLayout(Visual visual, bool isLaidOutByItself)
     {
+        var bindingManager = BindingManager.Current;
+        bindingManager.AdvanceClock();
         if (!_isInLayoutPass)
         {
             _pendingRenderHasLayoutImpact = true;
@@ -1439,7 +1441,6 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
             return;
         }
 
-        var bindingManager = BindingManager.Current;
         if (isLaidOutByItself
             && (bindingManager.IsRunning(visual, DependencyKind.Measure) || bindingManager.IsRunning(visual, DependencyKind.Arrange)))
         {
