@@ -70,10 +70,22 @@ internal sealed class DetachedSizeWatcher<TKey>(Visual owner, Action<TKey> onOut
     }
 
     /// <summary>
-    /// Measures a visual that is not in the tree, with the styles that it would have as a child of the control, and watches the result.
+    /// Measures a visual that the control does not show and watches the result. A visual without a parent has the styles that it would
+    /// have as a child of the control.
     /// </summary>
     public Size Measure(TKey key, Visual visual, in LayoutConstraints constraints)
     {
+        if (visual.App is not null)
+        {
+            // Something else shows it. The app runs its phases and knows what they have read.
+            visual.Measure(constraints);
+            visual.CollectSizeReads(_reads);
+            AddReads(key, visual);
+            KeepOutsideElements(key);
+            _reads.Clear();
+            return visual.DesiredSize;
+        }
+
         // The visual can hold another control that measures hidden visuals.
         var outerReads = BindingManager.Current.CollectDetachedReads(_reads);
         try
@@ -89,6 +101,7 @@ internal sealed class DetachedSizeWatcher<TKey>(Visual owner, Action<TKey> onOut
         }
 
         AddReads(key, visual);
+        KeepOutsideElements(key);
         outerReads?.UnionWith(_reads);
         _reads.Clear();
         return visual.DesiredSize;
@@ -105,9 +118,12 @@ internal sealed class DetachedSizeWatcher<TKey>(Visual owner, Action<TKey> onOut
     {
         var isUpToDate = _app is null || !_app.HasPendingSizeChange(visual);
         visual.CollectSizeReads(_reads);
-        remove(key);
         AddReads(key, visual);
         _reads.Clear();
+
+        // The visual, or what it contains, can change when it leaves the tree. The app does not handle this any more.
+        remove(key);
+        KeepOutsideElements(key);
         return isUpToDate;
     }
 
@@ -131,6 +147,7 @@ internal sealed class DetachedSizeWatcher<TKey>(Visual owner, Action<TKey> onOut
     private void AddReads(TKey key, Visual visual)
     {
         AddInheritedReads(visual);
+        _reads.Add(visual.WatchSize());
         if (_recyclableVisuals.TryGetValue(visual, out var recyclable))
         {
             recyclable.SetKey(key);
@@ -148,9 +165,12 @@ internal sealed class DetachedSizeWatcher<TKey>(Visual owner, Action<TKey> onOut
 
         if (_app is not null && _reads.Count > 0)
         {
-            _app.KeepOutsideElements(key, owner, TerminalApp.DependencyKind.Measure, _index.AddReads(key, _reads));
+            _index.AddReads(key, _reads);
         }
     }
+
+    private void KeepOutsideElements(TKey key)
+        => _app?.KeepOutsideElements(key, owner, TerminalApp.DependencyKind.Measure, _index.GetReads(key));
 
     /// <summary>
     /// Adds the styles of the visual itself for those that it inherits from the control or from what holds the control.
@@ -218,9 +238,14 @@ internal sealed class DetachedSizeWatcher<TKey>(Visual owner, Action<TKey> onOut
     /// <summary>
     /// A visual that the control can throw away, with the key it was last measured for and what it has read of itself meanwhile.
     /// </summary>
+    /// <remarks>
+    /// It can outlive the key, which it must not keep alive.
+    /// </remarks>
     private sealed class RecyclableVisual
     {
-        public TKey? Key { get; private set; }
+        private readonly WeakReference<TKey?> _key = new(null);
+
+        public TKey? Key => _key.TryGetTarget(out var key) ? key : null;
 
         public HashSet<Binding> Reads { get; } = new(BindingReferenceComparer.Instance);
 
@@ -228,7 +253,7 @@ internal sealed class DetachedSizeWatcher<TKey>(Visual owner, Action<TKey> onOut
         {
             if (!ReferenceEquals(Key, key))
             {
-                Key = key;
+                _key.SetTarget(key);
                 Reads.Clear();
             }
         }

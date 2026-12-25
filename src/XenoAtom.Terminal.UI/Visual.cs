@@ -41,6 +41,10 @@ public abstract partial class Visual : DispatcherObject, IVisualElement, ITracke
 
     // The control that measures this visual while it is not in the tree. The visual has the styles that it would have as its child.
     internal Visual? MeasuringControl;
+
+    // Stands for a change of the size that is not the write of a bindable property, for the controls that keep the size of a visual.
+    private static readonly BindingAccessor<string> SizeAccessor = new("Size", static _ => "Size", setter: null);
+    private bool _isSizeWatched;
     private Dictionary<BindingAccessor, ComputedPropertyRecipe>? _computedProperties;
     private List<Action<Visual>>? _dynamicUpdates;
 
@@ -1974,12 +1978,35 @@ public abstract partial class Visual : DispatcherObject, IVisualElement, ITracke
     {
         App?.RequestLayout(this, isLaidOutByItself: true);
         MarkMeasureDirty();
+        NotifySizeWatchers();
     }
 
     private void InvalidateDynamicUpdates()
     {
         App?.RequestLayout(this, isLaidOutByItself: false);
         MarkDynamicUpdateDirty();
+        NotifySizeWatchers();
+    }
+
+    /// <summary>
+    /// Gets what a control depends on that keeps the size of this visual, besides the values that the visual reads.
+    /// </summary>
+    internal Binding WatchSize()
+    {
+        _isSizeWatched = true;
+        return new Binding(this, SizeAccessor);
+    }
+
+    private void NotifySizeWatchers()
+    {
+        for (var visual = this; visual is not null; visual = visual.Parent)
+        {
+            // What a visual changes while it is measured is part of the size that the control is about to get.
+            if (visual._isSizeWatched && visual.MeasuringControl is null)
+            {
+                BindingManager.Current.NotifyValueChanged(visual, SizeAccessor);
+            }
+        }
     }
 
     internal void MarkArrangeDirtyLocal()

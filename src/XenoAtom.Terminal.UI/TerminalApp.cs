@@ -4548,8 +4548,7 @@ internal sealed class BindingDependencyIndex<TReader> where TReader : class
     /// <summary>
     /// Adds to what a reader depends on.
     /// </summary>
-    /// <returns>Everything that it depends on now.</returns>
-    public IReadOnlyCollection<Binding> AddReads(TReader reader, IReadOnlyCollection<Binding> reads)
+    public void AddReads(TReader reader, IReadOnlyCollection<Binding> reads)
     {
         if (!_readerToBindings.TryGetValue(reader, out var all))
         {
@@ -4564,9 +4563,13 @@ internal sealed class BindingDependencyIndex<TReader> where TReader : class
                 AddReader(binding, reader);
             }
         }
-
-        return all;
     }
+
+    /// <summary>
+    /// Gets everything that a reader depends on.
+    /// </summary>
+    public IReadOnlyCollection<Binding> GetReads(TReader reader)
+        => _readerToBindings.TryGetValue(reader, out var reads) ? reads : [];
 
     /// <summary>
     /// Gets everything that has read a value.

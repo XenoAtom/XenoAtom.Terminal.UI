@@ -2,6 +2,7 @@
 // Licensed under the BSD-Clause 2 license.
 // See license.txt file in the project root for full license information.
 
+using System.Runtime.CompilerServices;
 using XenoAtom.Ansi;
 using XenoAtom.Terminal.UI.Controls;
 using XenoAtom.Terminal.UI.Extensions.Markdown;
@@ -28,6 +29,8 @@ public sealed class DocumentFlowChangeTests
     [DataRow("computed text of a visual")]
     [DataRow("text of a child")]
     [DataRow("added children")]
+    [DataRow("child without a property")]
+    [DataRow("update registered later")]
     [DataRow("minimum height")]
     [DataRow("visibility")]
     [DataRow("style of a visual")]
@@ -38,6 +41,7 @@ public sealed class DocumentFlowChangeTests
     [DataRow("state read by a created visual")]
     [DataRow("version of a block")]
     [DataRow("version of a content")]
+    [DataRow("version of a content with the same block")]
     [DataRow("added blocks")]
     [DataRow("replaced item")]
     [DataRow("nested flow")]
@@ -103,6 +107,125 @@ public sealed class DocumentFlowChangeTests
             app.Settle();
             Assert.AreEqual(40, flow.Scroll.ExtentHeight);
             Assert.AreEqual(20, flow.Scroll.OffsetY);
+        }
+    }
+
+    [TestMethod]
+    [DataRow("the visual itself")]
+    [DataRow("another visual of the block")]
+    [DataRow("a state read by a created visual")]
+    [DataRow("the released visual")]
+    public void Height_That_Changes_While_A_Block_Leaves_The_View_Is_Noticed(string kind)
+    {
+        var text = new TextBlock("x") { Wrap = true };
+        var state = new State<string>("x");
+        DocumentFlowBlock block = kind switch
+        {
+            "the visual itself" => new VisualDocumentFlowBlock(new DetachedVisual(static visual => visual.MinHeight = 3)),
+            "another visual of the block" => new VisualDocumentFlowBlock(new VStack(text, new DetachedVisual(_ => text.Text = ThreeRows))),
+            "a state read by a created visual" => new FactoryBlock(
+                () => new VStack(new TextBlock(() => state.Value) { Wrap = true }, new DetachedVisual(_ => state.Value = ThreeRows))),
+            "the released visual" => new FactoryBlock(() => text, _ => text.Text = ThreeRows),
+            _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unknown kind."),
+        };
+        var flow = CreateFlow();
+        flow.Items.Add(CreateItem(new FlowDocument().Add(block)));
+        AddRows(flow, 39);
+        using var app = new LayoutTestApp(flow, Width, Height);
+        var extentHeight = flow.Scroll.ExtentHeight;
+
+        ScrollTo(app, flow, 20);
+
+        Assert.AreEqual(extentHeight + 2, flow.Scroll.ExtentHeight);
+    }
+
+    [TestMethod]
+    [DataRow("is shown there")]
+    [DataRow("has left the view there")]
+    [DataRow("is removed there")]
+    [DataRow("is in a removed flow")]
+    public void Change_Of_A_Hidden_Block_Is_Noticed_When_Another_Flow_Has_Its_Visual(string kind)
+    {
+        var text = new TextBlock("x") { Wrap = true };
+        var otherFlow = CreateFlow();
+        otherFlow.Items.Add(CreateItem(new FlowDocument().Add(text)));
+        AddRows(otherFlow, 39);
+        var root = new Grid { HorizontalAlignment = Align.Stretch, VerticalAlignment = Align.Stretch }
+            .Rows(new RowDefinition { Height = GridLength.Star(1) }, new RowDefinition { Height = GridLength.Star(1) })
+            .Columns(new ColumnDefinition { Width = GridLength.Star(1) });
+        root.Cell(otherFlow, row: 0, column: 0);
+        using var app = new LayoutTestApp(root, Width, 2 * Height);
+
+        var flow = CreateFlow();
+        AddRows(flow, 39);
+        flow.Items.Add(CreateItem(new FlowDocument().Add(text)));
+        root.Cell(flow, row: 1, column: 0);
+        app.Settle();
+        Assert.AreEqual(40, flow.Scroll.ExtentHeight);
+
+        switch (kind)
+        {
+            case "has left the view there":
+                ScrollTo(app, otherFlow, 20);
+                break;
+            case "is removed there":
+                otherFlow.Items.RemoveAt(0);
+                app.Settle();
+                break;
+            case "is in a removed flow":
+                root.Cells.RemoveAt(0);
+                app.Settle();
+                break;
+        }
+
+        text.Text = ThreeRows;
+        app.Settle();
+        Assert.AreEqual(42, flow.Scroll.ExtentHeight);
+    }
+
+    [TestMethod]
+    public void New_Version_Of_A_Content_Updates_The_Blocks_In_The_View()
+    {
+        var content = new SameBlockContent();
+        var flow = CreateFlow();
+        flow.Items.Add(CreateItem(content));
+        AddRows(flow, 39);
+        using var app = new LayoutTestApp(flow, Width, Height);
+        StringAssert.StartsWith(app.Row(0), "x");
+
+        content.Change("updated");
+        app.Settle();
+        StringAssert.StartsWith(app.Row(0), "updated");
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void Recycled_Visual_Does_Not_Keep_A_Removed_Document(bool isShown)
+    {
+        var flow = CreateFlow();
+        flow.Items.Add(CreateItem(new FlowDocument().Add(new StateBlock(new State<string>("x")))));
+        AddRows(flow, 39);
+        using var app = new LayoutTestApp(flow, Width, Height);
+
+        var document = AddThenRemove();
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        Assert.IsFalse(document.TryGetTarget(out _));
+        GC.KeepAlive(app);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        WeakReference<FlowDocument> AddThenRemove()
+        {
+            var removed = new FlowDocument().Add(new StateBlock(new State<string>("y")));
+            var index = isShown ? 1 : flow.Items.Count;
+            flow.Items.Insert(index, CreateItem(removed));
+            app.Settle();
+            ScrollTo(app, flow, 20);
+            flow.Items.RemoveAt(index);
+            app.Settle();
+            return new WeakReference<FlowDocument>(removed);
         }
     }
 
@@ -677,6 +800,12 @@ public sealed class DocumentFlowChangeTests
                     stack.Children.Add(new TextBlock("y"));
                     stack.Children.Add(new TextBlock("z"));
                 });
+            case "child without a property":
+                var slot = new SlotVisual();
+                slot.SetChild(text);
+                return (new FlowDocument().Add(new VStack(slot)), () => slot.SetChild(new TextBlock(ThreeRows) { Wrap = true }));
+            case "update registered later":
+                return (new FlowDocument().Add(new VStack(text)), () => text.RegisterDynamicUpdate(static visual => ((TextBlock)visual).Text = ThreeRows));
             case "minimum height":
                 return (new FlowDocument().Add(text), () => text.MinHeight = 3);
             case "visibility":
@@ -705,6 +834,9 @@ public sealed class DocumentFlowChangeTests
             case "version of a content":
                 var content = new TextContent();
                 return (content, () => content.Change(ThreeRows));
+            case "version of a content with the same block":
+                var sameBlockContent = new SameBlockContent();
+                return (sameBlockContent, () => sameBlockContent.Change(ThreeRows));
             case "added blocks":
                 var document = new FlowDocument().AddParagraph("x");
                 return (document, () => document.AddParagraph("y").AddParagraph("z"));
@@ -752,6 +884,51 @@ public sealed class DocumentFlowChangeTests
         protected override void OnAttachedToApp(TerminalApp app) => action();
 
         protected override SizeHints MeasureCore(in LayoutConstraints constraints) => SizeHints.Fixed(new Size(1, 1));
+    }
+
+    private sealed class DetachedVisual(Action<Visual> action) : Visual
+    {
+        protected override void OnDetachedFromApp(TerminalApp app) => action(this);
+
+        protected override SizeHints MeasureCore(in LayoutConstraints constraints) => SizeHints.Fixed(new Size(1, 1));
+    }
+
+    /// <summary>A control that replaces its child without a bindable property.</summary>
+    private sealed class SlotVisual : Visual
+    {
+        private Visual? _child;
+
+        protected override int ChildrenCount => _child is null ? 0 : 1;
+
+        protected override Visual GetChild(int index) => _child!;
+
+        public void SetChild(Visual child)
+        {
+            if (_child is not null)
+            {
+                DetachChild(_child);
+            }
+
+            _child = child;
+            AttachChild(child);
+        }
+
+        protected override SizeHints MeasureCore(in LayoutConstraints constraints) => _child!.Measure(constraints);
+
+        protected override void ArrangeCore(in Rectangle finalRect) => _child!.Arrange(finalRect);
+    }
+
+    private sealed class FactoryBlock(Func<Visual> create, Action<Visual>? release = null) : DocumentFlowBlock
+    {
+        public override Visual CreateVisual() => create();
+
+        public override void Release(Visual visual)
+        {
+            if (visual.App is not null)
+            {
+                release?.Invoke(visual);
+            }
+        }
     }
 
     /// <summary>Creates its visuals over a state, for any block of the same kind.</summary>
@@ -825,6 +1002,38 @@ public sealed class DocumentFlowChangeTests
             Assert.AreEqual(Key, _keys[visual], "The visual belongs to another key.");
             ((TextBlock)visual).Text = Text;
             return true;
+        }
+    }
+
+    /// <summary>A content whose version stands for the data of its block.</summary>
+    private sealed class SameBlockContent : IDocumentFlowContent
+    {
+        private readonly State<int> _version = new(0);
+        private readonly TextDataBlock _block = new();
+
+        public int Version => _version.Value;
+
+        public int BlockCount => 1;
+
+        public DocumentFlowBlock GetBlock(int index) => _block;
+
+        public void Change(string text)
+        {
+            _block.Text = text;
+            _version.Value++;
+        }
+
+        private sealed class TextDataBlock : DocumentFlowBlock
+        {
+            public string Text { get; set; } = "x";
+
+            public override Visual CreateVisual() => new TextBlock(Text) { Wrap = true };
+
+            public override bool TryUpdate(Visual visual)
+            {
+                ((TextBlock)visual).Text = Text;
+                return true;
+            }
         }
     }
 

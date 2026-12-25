@@ -550,6 +550,10 @@ produce:
 - **Visuals out of the view** are not in the tree, and the app ignores their changes. The content visual watches what each hidden
   block has read when its height was measured, whether that was in the tree or outside of it (`DetachedSizeWatcher<TKey>`). A
   change of one of these values makes the height unknown and causes a layout.
+  - A block is watched before its visual leaves the tree, because the visual can change when it is released or detached.
+  - A visual that something else shows, such as another flow, is watched in the same way.
+  - A change that no property holds, such as a child that a control replaces on its own or a new dynamic update, is announced as
+    a change of the size of the visual.
   - A visual outside the tree does not know which of its phases are out of date. It runs all of them when it is measured.
   - It is measured with the styles that it would have in the flow. A style that changes on the flow, above it, or on the visual
     itself is a change like any other.

@@ -815,15 +815,16 @@ public sealed partial class DocumentFlow : Visual, IScrollable
             try
             {
                 var visual = AcquireVisual(block);
-                if (visual.Parent is not null)
+
+                // Another block, or something outside the flow, can have the same visual.
+                var isTaken = visual.Parent is not null;
+                var size = _hiddenBlocks.Measure(block, visual, new LayoutConstraints(0, width, 0, LayoutConstants.Infinite));
+                if (!isTaken)
                 {
-                    // Another block shows the same visual.
-                    return MeasureVisual(visual, width);
+                    block.Block.Release(visual);
+                    StoreRecycledVisual(block.ReuseKey, visual);
                 }
 
-                var size = _hiddenBlocks.Measure(block, visual, new LayoutConstraints(0, width, 0, LayoutConstants.Infinite));
-                block.Block.Release(visual);
-                StoreRecycledVisual(block.ReuseKey, visual);
                 return Math.Max(1, size.Height);
             }
             finally
@@ -950,14 +951,9 @@ public sealed partial class DocumentFlow : Visual, IScrollable
 
             foreach (var block in blocks)
             {
-                var hasChanged = block.UpdateVersion();
-                if (hasChanged)
+                if (block.UpdateVersion() || haveBlocksChanged)
                 {
                     UpdateBlock(block);
-                }
-
-                if (hasChanged || haveBlocksChanged)
-                {
                     ForgetHeights(block);
                 }
 
@@ -1085,7 +1081,7 @@ public sealed partial class DocumentFlow : Visual, IScrollable
 
         private void OnHiddenBlockOutdated(BlockEntry block)
         {
-            // A block can change its visual itself when it is measured or removed from the view.
+            // A block changes its visual itself before it is measured, and when it releases the visual after that.
             if (block.Visual is null && !block.IsRemoved && !ReferenceEquals(block, _updatedBlock) && _outdatedBlocks.Add(block))
             {
                 _blockHeightsChanged.Raise();
@@ -1285,42 +1281,28 @@ public sealed partial class DocumentFlow : Visual, IScrollable
         private void DeactivateBlock(BlockEntry block, bool storeVisual = true)
         {
             var visual = block.Visual!;
-            var outerUpdatedBlock = _updatedBlock;
-            _updatedBlock = block;
-            var isUpToDate = true;
-            try
+            if (block.IsRemoved)
             {
-                if (block.IsRemoved)
-                {
-                    RemoveVisual(block);
-                }
-                else
-                {
-                    isUpToDate = _hiddenBlocks.TakeOver(block, visual, _removeVisual);
-                }
+                RemoveVisual(block);
             }
-            finally
+            else if (!_hiddenBlocks.TakeOver(block, visual, _removeVisual))
             {
-                _updatedBlock = outerUpdatedBlock;
+                OnHiddenBlockOutdated(block);
             }
 
             if (storeVisual)
             {
                 StoreRecycledVisual(block.ReuseKey, visual);
             }
-
-            if (!isUpToDate)
-            {
-                OnHiddenBlockOutdated(block);
-            }
         }
 
         private void RemoveVisual(BlockEntry block)
         {
+            // From now on, a change of the visual concerns a hidden block.
             var visual = block.Visual!;
-            block.Block.Release(visual);
             block.Visual = null;
             _activeBlocks.Remove(block);
+            block.Block.Release(visual);
             _activeChildren.Remove(visual);
         }
 
