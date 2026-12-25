@@ -59,8 +59,8 @@ public sealed partial class TreeNode : IVisualElement, ITrackedElement
 
     ITrackedElement? ITrackedElement.Container => Parent ?? (ITrackedElement?)_owner;
 
-    // The tree tells each of its nodes, so that there is no need to look at every node above this one.
-    Visual? ITrackedElement.Control => _owner;
+    // The headers of all nodes are children of the tree, so that there is no need to look at every node above this one.
+    Visual? ITrackedElement.Control => Header.Parent;
 
     /// <summary>
     /// Gets the child nodes collection.

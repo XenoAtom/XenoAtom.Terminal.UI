@@ -779,6 +779,26 @@ public sealed class DispatcherOwnershipTests
     }
 
     [TestMethod]
+    public void ChildrenOfANode_AreChangedByTheThreadOfTheAppOnly_WhileTheNodeEntersTheApp()
+    {
+        var header = new AttachedVisual();
+        var node = new TreeNode(header);
+        var tree = new TreeView();
+        var isAttached = false;
+        header.Attached = () =>
+        {
+            isAttached = true;
+            TestThreads.Run(() => Assert.Throws<InvalidOperationException>(() => node.Children.Add(new TreeNode("child"))));
+        };
+        using var app = new LayoutTestApp(tree);
+
+        tree.Roots.Add(node);
+
+        Assert.IsTrue(isAttached);
+        Assert.IsEmpty(node.Children);
+    }
+
+    [TestMethod]
     public void ItemsReadByTheApp_AreChangedByItsThreadOnly_WhenItDoesNotShowThemAnyMore()
     {
         var item = new MenuItem("item");
@@ -1131,4 +1151,13 @@ public sealed class DispatcherOwnershipTests
         EnableMouse = false,
         EnableBracketedPaste = false,
     });
+
+    private sealed class AttachedVisual : Visual
+    {
+        public Action? Attached { get; set; }
+
+        protected override void OnAttachedToApp(TerminalApp app) => Attached?.Invoke();
+
+        protected override SizeHints MeasureCore(in LayoutConstraints constraints) => SizeHints.Fixed(new Size(1, 1));
+    }
 }
