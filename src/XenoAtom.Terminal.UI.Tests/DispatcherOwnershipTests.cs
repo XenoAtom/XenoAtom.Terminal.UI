@@ -822,18 +822,26 @@ public sealed class DispatcherOwnershipTests
     public void DeepTree_BuiltWhileTheAppReadsAPart_DoesNotLookAtAllNodesAboveEachOne()
     {
         const int depth = 20_000;
+        const int maxAttempts = 5;
         var node = new TreeNode("node");
         using var app = new LayoutTestApp(new TextBlock(() => $"{node.IsExpanded}"));
-        var nodes = Enumerable.Range(0, depth).Select(static _ => new TreeNode("node")).ToArray();
 
-        // Each node above another one takes a few nanoseconds: together they are 200 million.
-        var start = Stopwatch.GetTimestamp();
-        for (var i = 1; i < depth; i++)
+        // Looking at the 200 million pairs of nodes takes more than a second, and adding the nodes a few milliseconds. The machine can
+        // be busy with other tests: one fast attempt is enough.
+        var fastest = double.MaxValue;
+        for (var attempt = 0; attempt < maxAttempts && fastest >= 200; attempt++)
         {
-            nodes[i - 1].Children.Add(nodes[i]);
+            var nodes = Enumerable.Range(0, depth).Select(static _ => new TreeNode("node")).ToArray();
+            var start = Stopwatch.GetTimestamp();
+            for (var i = 1; i < depth; i++)
+            {
+                nodes[i - 1].Children.Add(nodes[i]);
+            }
+
+            fastest = Math.Min(fastest, Stopwatch.GetElapsedTime(start).TotalMilliseconds);
         }
 
-        Assert.IsLessThan(200, Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+        Assert.IsLessThan(200, fastest);
     }
 
     [TestMethod]
