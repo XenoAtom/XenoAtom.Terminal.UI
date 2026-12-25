@@ -69,7 +69,6 @@ public abstract partial class Visual : DispatcherObject, IVisualElement, ITracke
 
     // What the parent has used of the results of Measure since it was last measured from the start.
     private int _measureUsedInPass;
-    private int _arrangedInPass;
     private bool _isMeasureUsedByMeasure;
     private int _earlierMeasuresHash;
 
@@ -987,7 +986,6 @@ public abstract partial class Visual : DispatcherObject, IVisualElement, ITracke
         _hasLastMeasure = false;
         _hasLastArrange = false;
         _measureUsedInPass = 0;
-        _arrangedInPass = 0;
         _measureDeps = null;
         _arrangeDeps = null;
         _prepareChildrenDeps = null;
@@ -1289,7 +1287,6 @@ public abstract partial class Visual : DispatcherObject, IVisualElement, ITracke
         EnsureDynamicUpdatesApplied();
         EnsureChildrenPrepared();
 
-        _arrangedInPass = App?.LayoutPass ?? 0;
         if (!_arrangeDirty && _hasLastArrange && finalRect.Equals(_lastArrangeRect))
         {
             App?.DebugOverlayMetrics?.RecordArrangeCacheHit();
@@ -1914,11 +1911,6 @@ public abstract partial class Visual : DispatcherObject, IVisualElement, ITracke
     /// Gets a value indicating whether <see cref="Arrange(Rectangle)"/> has to run again.
     /// </summary>
     internal bool IsArrangeDirty => _arrangeDirty;
-
-    /// <summary>
-    /// Gets a value indicating whether the parent has arranged this visual in a layout pass.
-    /// </summary>
-    internal bool IsArrangedInPass(int pass) => _arrangedInPass == pass;
 
     /// <summary>
     /// Gets the results of <see cref="Measure(in LayoutConstraints)"/> that the layout of the parent relies on.

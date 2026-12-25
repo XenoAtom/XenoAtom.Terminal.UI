@@ -154,7 +154,8 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
     /// <param name="Used">What the parent had used before the change, or <see langword="null"/> when it had not used anything.</param>
     /// <param name="User">That parent, which the visual may leave later.</param>
     /// <param name="IsInterrupted">Whether the change was made while the visual was being measured.</param>
-    private readonly record struct MeasuresBeforeChange(Visual.UsedMeasures? Used, Visual? User, bool IsInterrupted);
+    /// <param name="WasArranged">Whether the visual was in its place, with nothing left to arrange.</param>
+    private readonly record struct MeasuresBeforeChange(Visual.UsedMeasures? Used, Visual? User, bool IsInterrupted, bool WasArranged);
 
     /// <param name="Impact">The first phase that has to run again.</param>
     /// <param name="Visual">The visual that has to run it.</param>
@@ -1448,7 +1449,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
         if (bindingManager.IsRunningOrWaiting(visual, DependencyKind.Measure))
         {
             // It may already be past the change.
-            _measuresBeforeChange[visual] = new MeasuresBeforeChange(Used: null, User: null, IsInterrupted: true);
+            _measuresBeforeChange[visual] = new MeasuresBeforeChange(Used: null, User: null, IsInterrupted: true, WasArranged: false);
             return;
         }
 
@@ -2086,15 +2087,14 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
     /// </summary>
     private void KeepMeasureBeforeChange(Visual visual)
     {
-        var used = visual.GetUsedMeasures(LayoutPass);
-        if (used is null || (_measuresBeforeChange.TryGetValue(visual, out var before) && before.IsInterrupted))
+        _measuresBeforeChange.TryGetValue(visual, out var before);
+        if (!before.IsInterrupted && visual.GetUsedMeasures(LayoutPass) is { } used)
         {
-            _measuresBeforeChange.TryAdd(visual, default);
-            return;
+            // They include those kept at an earlier change.
+            before = before with { Used = used, User = visual.Parent };
         }
 
-        // They include those kept at an earlier change.
-        _measuresBeforeChange[visual] = new MeasuresBeforeChange(used, visual.Parent, IsInterrupted: false);
+        _measuresBeforeChange[visual] = before with { WasArranged = before.WasArranged || !visual.IsArrangeDirty };
     }
 
     /// <summary>
@@ -2108,9 +2108,8 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
     /// earlier one ends that: a visual that measures a child, changes it and measures it again would never settle.
     /// </para>
     /// </remarks>
-    /// <param name="isArranged">Whether the pass has arranged the visuals already.</param>
     /// <returns>What has to run again.</returns>
-    private LayoutImpact MarkOutdatedMeasures(bool isArranged)
+    private LayoutImpact MarkOutdatedMeasures()
     {
         if (_measuresBeforeChange.Count == 0)
         {
@@ -2128,8 +2127,8 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
             if (!IsOutdated(visual, before))
             {
                 // It has been measured again. When its size is the same, what contains it can have no other reason to arrange it again.
-                // A visual that Arrange has only measured, to learn a size, stays as it is.
-                if (visual.IsArrangeDirty && (!isArranged || visual.IsArrangedInPass(LayoutPass)))
+                // A visual that its parent only measures, to learn a size, stays as it is.
+                if (before.WasArranged && visual.IsArrangeDirty)
                 {
                     visual.MarkArrangeDirty();
                     if (impact == LayoutImpact.None)
@@ -2468,7 +2467,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
                 }
 
                 var impact = ApplyBindingWrites();
-                settled = MarkOutdatedMeasures(isArranged: true) == LayoutImpact.None && impact == LayoutImpact.None && !needsMeasure;
+                settled = MarkOutdatedMeasures() == LayoutImpact.None && impact == LayoutImpact.None && !needsMeasure;
                 if (!needsMeasure && _layoutRepeatCause.Impact != LayoutImpact.None)
                 {
                     repeatCause = _layoutRepeatCause;
@@ -2505,7 +2504,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
         bool NeedsMeasure()
         {
             var impact = ApplyBindingWrites();
-            return MarkOutdatedMeasures(isArranged: false) == LayoutImpact.Measure || impact == LayoutImpact.Measure;
+            return MarkOutdatedMeasures() == LayoutImpact.Measure || impact == LayoutImpact.Measure;
         }
     }
 

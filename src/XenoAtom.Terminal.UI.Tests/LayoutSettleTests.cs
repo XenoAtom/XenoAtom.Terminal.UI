@@ -114,6 +114,36 @@ public sealed class LayoutSettleTests
     }
 
     [TestMethod]
+    public void VisualMeasuredAgainByAnotherOne_IsArrangedAgain_WhenItsParentIsUpToDate()
+    {
+        var source = new State<int>(3);
+        var next = new State<int>(3);
+        var measured = 0;
+        var arranged = 0;
+        var constraints = LayoutConstraints.FromMaxSize(new Size(10, 1));
+        var reader = new Bar(
+            () =>
+            {
+                measured = source.Value;
+                return new Size(10, 1);
+            },
+            () => arranged = measured);
+        var parent = new Host(reader, (child, _) => child.Measure(constraints).Natural, static (child, bounds) => child.Arrange(bounds));
+        var writer = new ArrangeAction(_ =>
+        {
+            source.Value = next.Value;
+            reader.Measure(constraints);
+        });
+        using var app = new LayoutTestApp(new VStack(parent, writer), 30, 4);
+        Assert.AreEqual(3, arranged);
+
+        next.Value = 7;
+        app.Settle();
+        Assert.AreEqual(7, arranged);
+        Assert.AreEqual(2, app.App.LastLayoutPassCount);
+    }
+
+    [TestMethod]
     public void VisualThatArrangeOnlyMeasures_IsNoReasonToRepeatTheLayout()
     {
         var source = new State<int>(0);
