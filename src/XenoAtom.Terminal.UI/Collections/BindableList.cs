@@ -14,6 +14,9 @@ namespace XenoAtom.Terminal.UI.Collections;
 /// <typeparam name="T">The item type.</typeparam>
 public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResettable
 {
+    // A dispatcher object belongs to a thread itself. Any other item belongs to that of the control that holds it.
+    private static readonly bool AreItemsParts = !typeof(Threading.DispatcherObject).IsAssignableFrom(typeof(T));
+
     private readonly object _owner;
     private readonly BindingAccessor _accessor;
     private readonly List<T> _items;
@@ -109,7 +112,7 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
             BeginChange();
             // The new item first: when it is refused (a visual that already has a parent), the old one stays in place.
             AttachItem(value);
-            _onRemoving?.Invoke(old);
+            DetachItem(old);
 
             _items[index] = value;
             BindingManager.Current.NotifyListChanged(_owner, _accessor);
@@ -125,8 +128,7 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
         }
 
         BeginChange();
-        AttachItem(item);
-        _items.Add(item);
+        AddItem(item);
         BindingManager.Current.NotifyListChanged(_owner, _accessor);
     }
 
@@ -139,18 +141,18 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
         ArgumentNullException.ThrowIfNull(items);
 
         BeginChange();
-        foreach(var item in items)
+        try
         {
-            if (typeof(T).IsClass)
+            foreach (var item in items)
             {
-                ArgumentNullException.ThrowIfNull(item);
+                AddItem(item);
             }
-
-            AttachItem(item);
-            _items.Add(item);
         }
-
-        BindingManager.Current.NotifyListChanged(_owner, _accessor);
+        finally
+        {
+            // The items before one that fails stay in the list.
+            BindingManager.Current.NotifyListChanged(_owner, _accessor);
+        }
     }
 
     /// <summary>
@@ -166,19 +168,17 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
         }
 
         BeginChange();
-        for (var i = 0; i < items.Length; i++)
+        try
         {
-            var item = items[i];
-            if (typeof(T).IsClass)
+            foreach (var item in items)
             {
-                ArgumentNullException.ThrowIfNull(item);
+                AddItem(item);
             }
-
-            AttachItem(item);
-            _items.Add(item);
         }
-
-        BindingManager.Current.NotifyListChanged(_owner, _accessor);
+        finally
+        {
+            BindingManager.Current.NotifyListChanged(_owner, _accessor);
+        }
     }
 
     /// <inheritdoc />
@@ -260,7 +260,7 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
     {
         var item = _items[index];
         BeginChange();
-        _onRemoving?.Invoke(item);
+        DetachItem(item);
         _items.RemoveAt(index);
         BindingManager.Current.NotifyListChanged(_owner, _accessor);
     }
@@ -341,6 +341,17 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
         }
     }
 
+    private void AddItem(T item)
+    {
+        if (typeof(T).IsClass)
+        {
+            ArgumentNullException.ThrowIfNull(item);
+        }
+
+        AttachItem(item);
+        _items.Add(item);
+    }
+
     private void AttachItem(T item)
     {
         if (item is IVisualElement)
@@ -348,7 +359,20 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
             (item as Threading.DispatcherObject)?.VerifyAccess();
         }
 
-        _onAdding?.Invoke(item);
+        if (_onAdding is not null)
+        {
+            _onAdding(item);
+            MarkPartMoved(_owner);
+        }
+    }
+
+    private void DetachItem(T item)
+    {
+        if (_onRemoving is not null)
+        {
+            _onRemoving(item);
+            MarkPartMoved(null);
+        }
     }
 
     private void DetachItems(int index, int count)
@@ -360,7 +384,16 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
 
         for (var i = 0; i < count; i++)
         {
-            _onRemoving(_items[index + i]);
+            DetachItem(_items[index + i]);
+        }
+    }
+
+    // For each item: another thread can ask for the control that holds it before the list announces its change.
+    private static void MarkPartMoved(object? newOwner)
+    {
+        if (AreItemsParts)
+        {
+            BindingManager.Current.MarkPartMoved(newOwner);
         }
     }
 

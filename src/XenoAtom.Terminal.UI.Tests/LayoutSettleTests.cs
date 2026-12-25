@@ -240,6 +240,24 @@ public sealed class LayoutSettleTests
     }
 
     [TestMethod]
+    public void ListFilledFromASequenceThatFails_IsShownWithItsNewItems()
+    {
+        var list = new BindableList<string>();
+        using var app = new LayoutTestApp(new TextBlock(() => $"{list.Count} items"), 30, 4);
+
+        Assert.Throws<OperationCanceledException>(() => list.AddRange(GetItems()));
+        app.Settle();
+
+        Assert.AreEqual("1 items", app.Row(0));
+
+        static IEnumerable<string> GetItems()
+        {
+            yield return "first";
+            throw new OperationCanceledException();
+        }
+    }
+
+    [TestMethod]
     public void ListChangedByAChild_MeasuresTheParentThatReadIt()
     {
         var items = new BindableList<string>();

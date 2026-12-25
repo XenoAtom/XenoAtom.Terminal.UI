@@ -32,7 +32,7 @@ internal sealed class AppOwnership(TerminalApp app)
     private readonly Dictionary<DispatcherObject, int> _objects = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<ITrackedElement, int> _parts = new(ReferenceEqualityComparer.Instance);
 
-    // The objects that hold the parts, as long as neither the parts nor a list of the app change.
+    // The objects that hold the parts, as long as these are the same and none of them moves.
     private readonly HashSet<DispatcherObject> _partOwners = new(ReferenceEqualityComparer.Instance);
     private int? _partOwnersVersion;
 
@@ -78,6 +78,25 @@ internal sealed class AppOwnership(TerminalApp app)
         {
             Acquire(element);
             element.LastRun = BindingManager.Current.CurrentRun;
+        }
+    }
+
+    /// <summary>
+    /// Keeps the object that has received a part, which can hold one that a visual depends on. <see cref="TryRelease"/> finds out whether
+    /// it does.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The object belongs to a running app on another thread.</exception>
+    public void KeepOwnerOfPart(ITrackedElement owner)
+    {
+        if (_parts.Count == 0 || owner.FindNearest<DispatcherObject>() is not { } element)
+        {
+            return;
+        }
+
+        element.ReleaseFromPreviousApp();
+        lock (_lock)
+        {
+            Acquire(element);
         }
     }
 
@@ -193,7 +212,7 @@ internal sealed class AppOwnership(TerminalApp app)
             return false;
         }
 
-        var version = _bindingManager!.ListVersion;
+        var version = _bindingManager!.PartsVersion;
         if (_partOwnersVersion != version)
         {
             _partOwners.Clear();

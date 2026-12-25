@@ -4,6 +4,7 @@
 
 using XenoAtom.Terminal.Backends;
 using XenoAtom.Terminal.UI.Controls;
+using XenoAtom.Terminal.UI.Geometry;
 using XenoAtom.Terminal.UI.Hosting;
 using XenoAtom.Terminal.UI.Scrolling;
 using XenoAtom.Terminal.UI.Threading;
@@ -545,6 +546,69 @@ public sealed class DispatcherOwnershipTests
     }
 
     [TestMethod]
+    public void RemovedElements_TakenOneByOne_DoNotEachLookAtAllThatIsRead()
+    {
+        const int count = 100;
+        var control = new TextBlock("control");
+        var parts = Enumerable.Range(0, count).Select(_ => new CountedPart(control)).ToArray();
+        var moved = Enumerable.Range(0, count).Select(static i => new TextBlock($"{i}")).ToArray();
+        var host = new VStack(moved);
+        using var app = new LayoutTestApp(new VStack(control, host, new TextBlock(() => $"{parts.Sum(static part => part.Read())}")));
+        foreach (var part in parts)
+        {
+            part.Lookups = 0;
+        }
+
+        foreach (var visual in moved)
+        {
+            host.Children.Remove(visual);
+            TestThreads.Run(() => visual.Text = "moved");
+        }
+
+        Assert.IsLessThanOrEqualTo(2 * count, parts.Sum(static part => part.Lookups));
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void RemovedElement_ThatHasReceivedAPartOfAnUnfinishedRange_StillBelongsToTheApp(bool isInterrupted)
+    {
+        var item = new MenuItem("item");
+        var first = new MenuBar { Items = { item } };
+        var second = new MenuBar();
+        var free = new TextBlock("free");
+        var host = new VStack(first, second, free);
+        using var app = new LayoutTestApp(new VStack(new TextBlock(() => $"{item.IsEnabled}"), host));
+        host.Children.Clear();
+        app.Settle();
+        first.Items.Remove(item);
+        TestThreads.Run(() => free.Text = "taken");
+
+        var isFree = true;
+        if (isInterrupted)
+        {
+            Assert.Throws<OperationCanceledException>(() => second.Items.AddRange(GetItems()));
+        }
+        else
+        {
+            second.Items.AddRange(GetItems());
+        }
+
+        Assert.IsFalse(isFree);
+        TestThreads.Run(() => Assert.IsFalse(second.CheckAccess()));
+
+        IEnumerable<MenuItem> GetItems()
+        {
+            yield return item;
+            TestThreads.Run(() => isFree = second.CheckAccess());
+            if (isInterrupted)
+            {
+                throw new OperationCanceledException();
+            }
+        }
+    }
+
+    [TestMethod]
     public void RemovedElement_ThatReceivesAPartAfterAnotherWasTaken_StillBelongsToTheApp()
     {
         // What the first check has found out about the nodes must not be used for the second one.
@@ -569,6 +633,42 @@ public sealed class DispatcherOwnershipTests
             Assert.IsFalse(second.CheckAccess());
             Assert.IsTrue(first.CheckAccess());
         });
+    }
+
+    [TestMethod]
+    [DataRow("new tree", false)]
+    [DataRow("new tree", true)]
+    [DataRow("tree that was free", false)]
+    [DataRow("tree that was free", true)]
+    public void ElementOutOfTheApp_ThatReceivesAPartReadByTheApp_BelongsToTheApp(string kind, bool isNested)
+    {
+        var node = new TreeNode("node");
+        var first = new TreeView { Roots = { node } };
+        var second = new TreeView();
+        var host = new VStack(first, second);
+        using var app = new LayoutTestApp(new VStack(new TextBlock(() => $"{node.IsExpanded}"), host));
+        host.Children.Clear();
+        app.Settle();
+        if (kind == "new tree")
+        {
+            second = new TreeView();
+        }
+        else
+        {
+            TestThreads.Run(() => Assert.IsTrue(second.CheckAccess()));
+        }
+
+        first.Roots.Remove(node);
+        second.Roots.Add(isNested ? new TreeNode("parent") { Children = { node } } : node);
+
+        TestThreads.Run(() =>
+        {
+            Assert.IsFalse(second.CheckAccess());
+            Assert.IsTrue(first.CheckAccess());
+        });
+
+        second.Roots.Clear();
+        TestThreads.Run(() => Assert.IsTrue(second.CheckAccess()));
     }
 
     [TestMethod]

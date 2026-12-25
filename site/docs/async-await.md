@@ -77,7 +77,8 @@ Most UI-facing types in Terminal.UI are dispatcher-bound (`DispatcherObject`):
 Thread affinity follows ownership, not the thread that created the object:
 
 - a `Visual` belongs to the app it is attached to. It becomes free again when it is detached, unless another visual of the app
-  depends on it: it then belongs to the app as long as this is the case, so that no other thread changes it unnoticed;
+  depends on it or on a part of it, such as a node of a tree: it then belongs to the app as long as this is the case, so that no
+  other thread changes it unnoticed;
 - a `TerminalApp` belongs to the thread running it;
 - a `State<T>` (or your own `DispatcherObject`) belongs to the first running app that reads it while tracking dependencies
   (for example when a bound visual renders it), until that app stops;

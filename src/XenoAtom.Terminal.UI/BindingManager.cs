@@ -70,7 +70,7 @@ public sealed class BindingManager
     private static int _lastRun;
 
     private int _currentRun;
-    private int _listVersion;
+    private int _partsVersion;
 
     private int _suppressWriteTrackingCount;
 
@@ -116,10 +116,10 @@ public sealed class BindingManager
     internal int CurrentRun => Volatile.Read(ref _currentRun);
 
     /// <summary>
-    /// Gets a number that differs once a list has changed on this thread. A part of a control only moves to another one through a list.
-    /// Any thread can read it.
+    /// Gets a number that differs once a part of a control has moved on this thread, which only happens through a list. Any thread can
+    /// read it.
     /// </summary>
-    internal int ListVersion => Volatile.Read(ref _listVersion);
+    internal int PartsVersion => Volatile.Read(ref _partsVersion);
 
     /// <summary>
     /// Gets a value indicating whether a dependency-tracking scope is currently active.
@@ -614,9 +614,18 @@ public sealed class BindingManager
     /// Notifies the UI that the items of a list have changed.
     /// </summary>
     internal void NotifyListChanged(object owner, BindingAccessor accessor)
+        => NotifyValueChanged(owner, accessor, isList: true);
+
+    /// <summary>
+    /// Tells that a part of a control, such as a node of a tree, has another owner or none.
+    /// </summary>
+    internal void MarkPartMoved(object? newOwner)
     {
-        Volatile.Write(ref _listVersion, _listVersion + 1);
-        NotifyValueChanged(owner, accessor, isList: true);
+        Volatile.Write(ref _partsVersion, _partsVersion + 1);
+        if (newOwner is ITrackedElement owner && Threading.Dispatcher.Current.AttachedApp is { } app)
+        {
+            app.Ownership.KeepOwnerOfPart(owner);
+        }
     }
 
     private void NotifyValueChanged(object owner, BindingAccessor accessor, bool isList)
