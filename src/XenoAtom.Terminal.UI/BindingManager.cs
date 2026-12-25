@@ -346,14 +346,13 @@ public sealed class BindingManager
     }
 
     /// <summary>
-    /// Gets a value indicating whether a tracking scope, the innermost or an outer one, is a phase of a visual that its size depends on.
+    /// Gets a value indicating whether a tracking scope, the innermost or an outer one, is a phase of the layout of a visual.
     /// </summary>
-    internal bool IsMeasuring(Visual visual)
+    internal bool IsLayingOut(Visual visual)
     {
         for (var context = _tracking; context is not null; context = context.Next)
         {
-            if (ReferenceEquals(context.Visual, visual)
-                && context.Phase is TerminalApp.DependencyKind.DynamicUpdate or TerminalApp.DependencyKind.PrepareChildren or TerminalApp.DependencyKind.Measure)
+            if (ReferenceEquals(context.Visual, visual) && context.Phase <= TerminalApp.DependencyKind.Arrange)
             {
                 return true;
             }

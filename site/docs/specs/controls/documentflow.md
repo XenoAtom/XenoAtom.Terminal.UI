@@ -552,9 +552,10 @@ produce:
   change of one of these values makes the height unknown and causes a layout.
   - A block is watched before its visual leaves the tree, because the visual can change when it is released or detached.
   - A visual that something else shows, such as another flow, is watched in the same way. It has the size and the styles of that
-    place until it leaves it, and is measured again then.
+    place, and is measured again when it moves to another place or to none.
   - A change that no property holds, such as a child that a control replaces on its own or a new dynamic update, is announced as
-    a change of the size of the visual.
+    a change of the size of the visual. A visual that makes such a change each time it is laid out announces only the first one
+    in a layout, because two flows that measure it would never settle otherwise.
   - A visual outside the tree does not know which of its phases are out of date. It runs all of them when it is measured.
   - It is measured with the styles that it would have in the flow. A style that changes on the flow, above it, or on the visual
     itself is a change like any other.

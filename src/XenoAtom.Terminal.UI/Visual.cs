@@ -47,6 +47,7 @@ public abstract partial class Visual : DispatcherObject, IVisualElement, ITracke
     private static readonly BindingAccessor<string> PlaceAccessor = new("Place", static _ => "Place", setter: null);
     private bool _isSizeWatched;
     private bool _isPlaceWatched;
+    private int _sizeAnnouncedInLayout;
     private Dictionary<BindingAccessor, ComputedPropertyRecipe>? _computedProperties;
     private List<Action<Visual>>? _dynamicUpdates;
 
@@ -459,6 +460,10 @@ public abstract partial class Visual : DispatcherObject, IVisualElement, ITracke
         if (App is not null)
         {
             child.AttachToApp(App);
+        }
+        else
+        {
+            child.NotifyPlaceWatchers();
         }
 
         InvalidateMeasure();
@@ -939,6 +944,7 @@ public abstract partial class Visual : DispatcherObject, IVisualElement, ITracke
         {
             app.Ownership.Attach(this);
             HasBeenAttached = true;
+            NotifyPlaceWatchers();
 
             // A visual may be detached and later re-attached (e.g. popups, dialogs, or moved subtrees).
             // Cached layout/render state must not survive across attachments, otherwise we can skip Arrange/Measure
@@ -975,8 +981,6 @@ public abstract partial class Visual : DispatcherObject, IVisualElement, ITracke
         _prepareChildrenDirty = true;
         _hasLastMeasure = false;
         _hasLastArrange = false;
-        _measureRepeatedInLayout = 0;
-        _arrangeRepeatedInLayout = 0;
         _measureUsedInPass = 0;
         _measureDeps = null;
         _arrangeDeps = null;
@@ -2014,9 +2018,7 @@ public abstract partial class Visual : DispatcherObject, IVisualElement, ITracke
     internal void InvalidateMeasure()
     {
         App?.RequestLayout(this, isLaidOutByItself: true);
-
-        // A visual that sets up its children while it is arranged has measured itself without them.
-        if (MarkMeasureDirty() && !BindingManager.Current.IsRunning(this, TerminalApp.DependencyKind.Arrange))
+        if (MarkMeasureDirty())
         {
             NotifySizeWatchers();
         }
@@ -2041,8 +2043,8 @@ public abstract partial class Visual : DispatcherObject, IVisualElement, ITracke
     }
 
     /// <summary>
-    /// Gets what a control depends on that keeps the size of this visual while something else holds it: the size can be another one
-    /// once this visual has left its parent or its app.
+    /// Gets what a control depends on that keeps the size of this visual: the size can be another one once this visual has another
+    /// parent or app, or none.
     /// </summary>
     internal Binding WatchPlace()
     {
@@ -2050,17 +2052,43 @@ public abstract partial class Visual : DispatcherObject, IVisualElement, ITracke
         return new Binding(this, PlaceAccessor);
     }
 
+    /// <summary>
+    /// Gets a value indicating whether a binding is the result of <see cref="WatchSize"/>.
+    /// </summary>
+    internal static bool IsSize(Binding binding) => ReferenceEquals(binding.Accessor, SizeAccessor);
+
     private void NotifySizeWatchers()
     {
         var bindingManager = BindingManager.Current;
         for (var visual = this; visual is not null; visual = visual.Parent)
         {
-            // What changes in a visual while it is measured is a part of the result.
-            if (visual._isSizeWatched && !bindingManager.IsMeasuring(visual))
+            if (visual._isSizeWatched && (!bindingManager.IsLayingOut(visual) || visual.IsFirstChangeInLayout()))
             {
                 bindingManager.NotifyValueChanged(visual, SizeAccessor);
             }
         }
+    }
+
+    /// <summary>
+    /// Gets a value indicating whether this visual has not changed itself yet in the layout in progress.
+    /// </summary>
+    /// <remarks>
+    /// Two controls that measure the same visual would otherwise never settle when it sets up its children each time.
+    /// </remarks>
+    private bool IsFirstChangeInLayout()
+    {
+        if (Dispatcher.Current.AttachedApp is not { IsInLayoutPass: true } app)
+        {
+            return true;
+        }
+
+        if (_sizeAnnouncedInLayout == app.LayoutIndex)
+        {
+            return false;
+        }
+
+        _sizeAnnouncedInLayout = app.LayoutIndex;
+        return true;
     }
 
     private void NotifyPlaceWatchers()

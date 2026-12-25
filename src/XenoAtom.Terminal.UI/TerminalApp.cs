@@ -97,6 +97,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
     private readonly Dictionary<Binding, long> _pendingBindingWrites = new(BindingReferenceComparer.Instance);
 
     private bool _pendingRenderHasLayoutImpact;
+    private static int _lastLayoutIndex;
     private bool _isInLayoutPass;
     private bool _isRepeatingLayout;
 
@@ -227,9 +228,14 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
     internal CellBuffer? LastRenderBuffer => _renderBuffer;
 
     /// <summary>
-    /// Gets a number that changes with every layout.
+    /// Gets the number of the last layout, which no layout of another app has.
     /// </summary>
     internal int LayoutIndex { get; private set; }
+
+    /// <summary>
+    /// Gets a value indicating whether the app is measuring and arranging its tree.
+    /// </summary>
+    internal bool IsInLayoutPass => _isInLayoutPass;
 
     /// <summary>
     /// Gets a number that changes with every pass of a layout.
@@ -2417,7 +2423,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
         var settled = false;
         LayoutRepeatCause repeatCause = default;
 
-        LayoutIndex++;
+        LayoutIndex = Interlocked.Increment(ref _lastLayoutIndex);
         _isInLayoutPass = true;
         try
         {

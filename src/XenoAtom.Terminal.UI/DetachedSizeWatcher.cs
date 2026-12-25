@@ -28,6 +28,7 @@ internal sealed class DetachedSizeWatcher<TKey>(Visual owner, Action<TKey> onOut
 
     // The visuals that are on their way out of the tree, without the recyclable ones that have changed since.
     private readonly List<Visual> _leavingVisuals = [];
+    private TKey? _measuredKey;
     private TerminalApp? _app;
 
     /// <summary>
@@ -80,6 +81,7 @@ internal sealed class DetachedSizeWatcher<TKey>(Visual owner, Action<TKey> onOut
     {
         // The visual can hold another control that measures hidden visuals.
         var outerReads = BindingManager.Current.CollectDetachedReads(_reads);
+        _measuredKey = key;
         try
         {
             if (visual.App is null)
@@ -92,6 +94,7 @@ internal sealed class DetachedSizeWatcher<TKey>(Visual owner, Action<TKey> onOut
         }
         finally
         {
+            _measuredKey = null;
             visual.MeasuringControl = null;
             BindingManager.Current.CollectDetachedReads(outerReads);
         }
@@ -102,11 +105,7 @@ internal sealed class DetachedSizeWatcher<TKey>(Visual owner, Action<TKey> onOut
             visual.CollectSizeReads(_reads);
         }
 
-        if (visual.App is not null || visual.Parent is not null)
-        {
-            _reads.Add(visual.WatchPlace());
-        }
-
+        AddPlaces(visual);
         AddReads(key, visual);
         KeepOutsideElements(key);
         outerReads?.UnionWith(_reads);
@@ -140,6 +139,13 @@ internal sealed class DetachedSizeWatcher<TKey>(Visual owner, Action<TKey> onOut
             isUnchanged = _leavingVisuals.Remove(visual);
         }
 
+        AddPlaces(visual);
+        if (_app is not null && _reads.Count > 0)
+        {
+            _index.AddReads(key, _reads);
+        }
+
+        _reads.Clear();
         KeepOutsideElements(key);
         return isUpToDate && isUnchanged;
     }
@@ -157,6 +163,23 @@ internal sealed class DetachedSizeWatcher<TKey>(Visual owner, Action<TKey> onOut
     /// Adds what all sizes depend on.
     /// </summary>
     public void CollectReads(HashSet<Binding> reads) => reads.UnionWith(_index.Bindings);
+
+    /// <summary>
+    /// Adds what decides about the styles that a visual inherits. Nothing else shows a visual that only the control has.
+    /// </summary>
+    private void AddPlaces(Visual visual)
+    {
+        if (visual.Parent is null && _recyclableVisuals.TryGetValue(visual, out _))
+        {
+            return;
+        }
+
+        // An app announces the place of everything that it takes in or lets go.
+        for (var current = visual; current is not null; current = current.App is null ? current.Parent : null)
+        {
+            _reads.Add(current.WatchPlace());
+        }
+    }
 
     /// <summary>
     /// Adds the reads of the last run. Those that remain in the set concern more than a visual that can be thrown away.
@@ -227,7 +250,7 @@ internal sealed class DetachedSizeWatcher<TKey>(Visual owner, Action<TKey> onOut
         {
             foreach (var key in keys)
             {
-                onOutdated(key);
+                MarkOutdated(key, binding);
             }
         }
 
@@ -244,7 +267,16 @@ internal sealed class DetachedSizeWatcher<TKey>(Visual owner, Action<TKey> onOut
             && GetOutermostVisual(binding.Owner) is { } visual
             && FindReader(visual, binding)?.Key is { } recyclableKey)
         {
-            onOutdated(recyclableKey);
+            MarkOutdated(recyclableKey, binding);
+        }
+    }
+
+    private void MarkOutdated(TKey key, Binding binding)
+    {
+        // What a visual changes in itself while it is measured is a part of the result.
+        if (!ReferenceEquals(key, _measuredKey) || !Visual.IsSize(binding))
+        {
+            onOutdated(key);
         }
     }
 

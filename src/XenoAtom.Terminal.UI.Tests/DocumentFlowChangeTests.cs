@@ -231,10 +231,18 @@ public sealed class DocumentFlowChangeTests
     }
 
     [TestMethod]
-    public void Layout_Settles_When_Two_Flows_Measure_A_Visual_That_Replaces_Its_Child()
+    [DataRow(true)]
+    [DataRow(false)]
+    public void Layout_Settles_When_Two_Flows_Measure_A_Visual_That_Replaces_Its_Child(bool isShown)
     {
         var visual = new ReplacingVisual();
         using var flows = new FlowsWithSameVisual(visual, static (flow, _) => flow.ItemPadding = new Thickness(1, 0, 1, 0));
+        if (!isShown)
+        {
+            flows.OtherFlow.Scroll.SetOffset(0, 20);
+            flows.App.Settle();
+        }
+
         Assert.IsLessThanOrEqualTo(3, flows.App.App.LastLayoutPassCount);
 
         visual.MinHeight = 3;
@@ -243,6 +251,61 @@ public sealed class DocumentFlowChangeTests
         Assert.IsLessThanOrEqualTo(3, flows.App.App.LastLayoutPassCount);
         Assert.AreEqual(42, flows.Flow.Scroll.ExtentHeight);
         Assert.AreEqual(42, flows.OtherFlow.Scroll.ExtentHeight);
+    }
+
+    [TestMethod]
+    [DataRow("measure")]
+    [DataRow("arrange")]
+    public void Change_That_A_Visual_Makes_While_Another_Flow_Lays_It_Out_Is_Noticed(string phase)
+    {
+        var isGrowing = new State<bool>(false);
+        var visual = phase == "measure"
+            ? new GrowingVisual(static constraints => constraints.MaxWidth < Width - 4, static () => false)
+            : new GrowingVisual(static _ => false, () => isGrowing.Value);
+        using var flows = new FlowsWithSameVisual(visual);
+        Assert.AreEqual(40, flows.Flow.Scroll.ExtentHeight);
+
+        flows.OtherFlow.ItemPadding = new Thickness(5, 0, 0, 0);
+        isGrowing.Value = true;
+        flows.App.Settle();
+
+        Assert.AreEqual(43, flows.Flow.Scroll.ExtentHeight);
+    }
+
+    [TestMethod]
+    [DataRow("parent")]
+    [DataRow("parent of a parent")]
+    [DataRow("parent without styles")]
+    public void Hidden_Block_Has_The_Styles_Of_The_Place_That_Its_Visual_Moves_To(string kind)
+    {
+        var visual = new StyledVisual();
+        var flow = CreateFlow();
+        flow.SetStyle(new HeightStyle(4));
+        AddRows(flow, 39);
+        flow.Items.Add(CreateItem(new FlowDocument().Add(visual)));
+        var place = new VStack();
+        place.SetStyle(new HeightStyle(2));
+        using var app = new LayoutTestApp(new VStack(flow.MaxHeight(Height), place), Width, 3 * Height);
+        Assert.AreEqual(39 + 4, flow.Scroll.ExtentHeight);
+
+        if (kind == "parent")
+        {
+            place.Children.Add(visual);
+        }
+        else
+        {
+            var parent = new VStack(visual);
+            app.Settle();
+            Assert.AreEqual(39 + 1, flow.Scroll.ExtentHeight);
+            if (kind == "parent of a parent")
+            {
+                place.Children.Add(parent);
+            }
+        }
+
+        app.Settle();
+
+        Assert.AreEqual(39 + (kind == "parent without styles" ? 1 : 2), flow.Scroll.ExtentHeight);
     }
 
     [TestMethod]
@@ -1029,6 +1092,46 @@ public sealed class DocumentFlowChangeTests
         }
 
         protected override void ArrangeCore(in Rectangle finalRect) => _child!.Arrange(finalRect);
+    }
+
+    /// <summary>A visual that adds a child of 4 rows on its own when it is laid out.</summary>
+    private sealed class GrowingVisual(Func<LayoutConstraints, bool> isMeasuredWithChild, Func<bool> isArrangedWithChild) : Visual
+    {
+        private Visual? _child;
+
+        protected override int ChildrenCount => _child is null ? 0 : 1;
+
+        protected override Visual GetChild(int index) => _child!;
+
+        protected override SizeHints MeasureCore(in LayoutConstraints constraints)
+        {
+            if (isMeasuredWithChild(constraints))
+            {
+                AddChild();
+            }
+
+            return _child?.Measure(constraints) ?? SizeHints.Fixed(new Size(1, 1));
+        }
+
+        protected override void ArrangeCore(in Rectangle finalRect)
+        {
+            if (isArrangedWithChild())
+            {
+                AddChild();
+            }
+
+            _child?.Measure(new LayoutConstraints(0, finalRect.Width, 0, LayoutConstants.Infinite));
+            _child?.Arrange(finalRect);
+        }
+
+        private void AddChild()
+        {
+            if (_child is null)
+            {
+                _child = new TextBlock("x") { MinHeight = 4 };
+                AttachChild(_child);
+            }
+        }
     }
 
     /// <summary>A visual in the first row of a flow, and in the last row of another one, where it is out of the view.</summary>
