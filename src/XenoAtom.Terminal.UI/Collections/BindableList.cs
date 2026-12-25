@@ -61,11 +61,6 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
     internal BindingAccessor Accessor => _accessor;
 
     /// <summary>
-    /// Gets a value indicating whether the list has items. The caller does not depend on it.
-    /// </summary>
-    internal bool HasItems => _items.Count != 0;
-
-    /// <summary>
     /// Gets a monotonically increasing version number that changes whenever the list is mutated.
     /// </summary>
     public int Version
@@ -322,8 +317,8 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
     // Before anything changes: a list that belongs to another thread stays as it was.
     private void VerifyCanChange()
     {
-        // A part of a control, such as a menu item, has no thread itself. Its items belong to that of the app that shows the control.
-        var threadOwner = _owner as Threading.DispatcherObject ?? (_owner as ITrackedElement)?.ContainerApp;
+        // A part of a control, such as a menu item, has no thread itself. Its items belong to that of the control.
+        var threadOwner = _owner as Threading.DispatcherObject ?? (_owner as ITrackedElement)?.Control;
         BindingManager.VerifyWriteAccess(_owner, _accessor, threadOwner);
     }
 
@@ -384,7 +379,7 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
         }
 
         // A dispatcher object belongs to a thread itself. A part, such as a node of a tree, belongs to that of the control that holds it.
-        if (dispatcherObject is not null || item is not ITrackedElement part)
+        if (dispatcherObject is not null || item is not ITrackedElement)
         {
             _onAdding(item);
             return;
@@ -392,7 +387,7 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
 
         // The owner can refuse the item, which must not have moved then. It can also have been set free until the item is there.
         var ownership = Threading.Dispatcher.Current.AttachedApp?.Ownership;
-        var newOwner = ownership?.FindOwnerOfPart(_owner as ITrackedElement, part);
+        var newOwner = ownership?.FindOwnerOfPart(_owner as ITrackedElement);
         if (newOwner is not null)
         {
             ownership!.Keep(newOwner);

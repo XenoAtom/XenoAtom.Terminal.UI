@@ -22,14 +22,9 @@ internal interface ITrackedElement
     bool IsInPlace => Container is not null;
 
     /// <summary>
-    /// Gets the app that shows the control that holds this element, or <see langword="null"/> when there is none.
+    /// Gets the control that this element is or is a part of, or <see langword="null"/> when there is none.
     /// </summary>
-    TerminalApp? ContainerApp => this.FindNearest<Visual>()?.App;
-
-    /// <summary>
-    /// Gets a value indicating whether this element is the container of others, or can be without knowing it.
-    /// </summary>
-    bool HasParts => true;
+    Visual? Control => this.FindNearest<Visual>();
 }
 
 /// <summary>

@@ -779,6 +779,27 @@ public sealed class DispatcherOwnershipTests
     }
 
     [TestMethod]
+    public void ItemsReadByTheApp_AreChangedByItsThreadOnly_WhenItDoesNotShowThemAnyMore()
+    {
+        var item = new MenuItem("item");
+        var node = new TreeNode("node");
+        var host = new VStack(new MenuBar { Items = { item } }, new TreeView { Roots = { node } });
+        using var app = new LayoutTestApp(new VStack(new TextBlock(() => $"{item.Items.Count} {node.Children.Count}"), host));
+        host.Children.Clear();
+        app.Settle();
+
+        TestThreads.Run(() =>
+        {
+            var child = new TreeNode("child");
+            Assert.Throws<InvalidOperationException>(() => node.Children.Add(child));
+            Assert.IsNull(child.Parent);
+            Assert.Throws<InvalidOperationException>(() => item.Items.Add(new MenuItem("child")));
+        });
+        Assert.IsEmpty(item.Items);
+        Assert.IsEmpty(node.Children);
+    }
+
+    [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public void ObjectWithAListOfParts_IsNotKeptForThem(bool isRefused)

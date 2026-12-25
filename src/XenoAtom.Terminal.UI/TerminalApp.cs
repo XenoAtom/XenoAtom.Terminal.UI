@@ -2252,7 +2252,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
     private static bool IsReadFromOutside(ITrackedElement element, ITrackedElement reader, bool isRunAgain)
     {
         // An item, such as the one of a chart, is no visual. The control that holds it draws it.
-        if (element.FindNearest<Visual>() is not { } visual)
+        if (element.Control is not { } visual)
         {
             return true;
         }
