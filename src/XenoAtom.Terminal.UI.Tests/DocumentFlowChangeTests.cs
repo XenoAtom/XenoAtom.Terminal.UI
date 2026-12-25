@@ -309,6 +309,36 @@ public sealed class DocumentFlowChangeTests
     }
 
     [TestMethod]
+    public void Visual_That_Leaves_Its_Parent_Announces_Its_Place_Once()
+    {
+        var visual = new StyledVisual();
+        using var flows = new FlowsWithSameVisual(visual);
+        var place = visual.WatchPlace();
+        var count = 0;
+        BindingManager.Current.ValueChanged += Count;
+        try
+        {
+            flows.OtherFlow.Items.RemoveAt(0);
+            flows.App.Settle();
+        }
+        finally
+        {
+            BindingManager.Current.ValueChanged -= Count;
+        }
+
+        Assert.IsNull(visual.Parent);
+        Assert.AreEqual(1, count);
+
+        void Count(Binding binding)
+        {
+            if (binding == place)
+            {
+                count++;
+            }
+        }
+    }
+
+    [TestMethod]
     public void Visual_In_The_View_Keeps_Its_Layout_When_Another_Flow_Measures_It()
     {
         var text = new TextBlock("aaaa bbbb cccc dddd eeee") { Wrap = true };

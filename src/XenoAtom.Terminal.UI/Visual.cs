@@ -483,13 +483,17 @@ public abstract partial class Visual : DispatcherObject, IVisualElement, ITracke
             throw new InvalidOperationException("The visual is not a child of this visual.");
         }
 
-        if (App is not null)
+        var isInApp = child.App is not null;
+        if (isInApp)
         {
             child.DetachFromApp();
         }
 
         child.Parent = null;
-        child.NotifyPlaceWatchers();
+        if (!isInApp)
+        {
+            child.NotifyPlaceWatchers();
+        }
 
         InvalidateMeasure();
     }
