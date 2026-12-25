@@ -609,6 +609,57 @@ public sealed class DispatcherOwnershipTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void RemovedElement_ReadByAHiddenBlock_StillBelongsToTheApp(bool isReaderFirst)
+    {
+        var source = new TextBlock("source") { MinHeight = 1 };
+        var reader = new TextBlock("reader").MinHeight(() => source.MinHeight);
+        var flow = CreateFlow(isReaderFirst ? [reader, source] : [source, reader]);
+        using var app = new LayoutTestApp(flow, 30, 6);
+        flow.Scroll.SetOffset(0, 12);
+        app.Settle();
+
+        flow.Items.RemoveAt(isReaderFirst ? 1 : 0);
+        app.Settle();
+        TestThreads.Run(() => Assert.Throws<InvalidOperationException>(() => source.MinHeight = 4));
+
+        source.MinHeight = 4;
+        app.Settle();
+        Assert.AreEqual(20 + 4, flow.Scroll.ExtentHeight);
+
+        flow.Items.RemoveAt(0);
+        app.Settle();
+        TestThreads.Run(() => source.MinHeight = 5);
+    }
+
+    [TestMethod]
+    public void ElementReadByAHiddenBlock_BelongsToTheAppFromTheFirstRead()
+    {
+        var source = new TextBlock("source") { MinHeight = 1 };
+        var isMeasured = false;
+        var checks = 0;
+        var reader = new TextBlock("reader").MinHeight(() =>
+        {
+            var height = source.MinHeight;
+            if (isMeasured)
+            {
+                checks++;
+                TestThreads.Run(() => Assert.Throws<InvalidOperationException>(() => source.MinHeight = 4));
+            }
+
+            return height;
+        });
+        var flow = CreateFlow([.. Enumerable.Range(0, 20).Select(static i => new TextBlock($"row {i}")), reader]);
+
+        isMeasured = true;
+        using var app = new LayoutTestApp(flow, 30, 6);
+
+        Assert.AreNotEqual(0, checks);
+        Assert.AreEqual(1, source.MinHeight);
+    }
+
+    [TestMethod]
     public void RemovedElement_ThatReceivesAPartAfterAnotherWasTaken_StillBelongsToTheApp()
     {
         // What the first check has found out about the nodes must not be used for the second one.
@@ -891,6 +942,18 @@ public sealed class DispatcherOwnershipTests
         source.Text = "after";
         app.Settle();
         Assert.AreEqual("after", app.Row(0));
+    }
+
+    /// <summary>Creates a flow of the visuals, with 20 rows of text after them.</summary>
+    private static DocumentFlow CreateFlow(IEnumerable<Visual> visuals)
+    {
+        var flow = new DocumentFlow { FollowTail = false, ItemSpacing = 0, ItemPadding = Thickness.Zero };
+        foreach (var visual in visuals.Concat(Enumerable.Range(0, 20).Select(static i => new TextBlock($"row {i}"))))
+        {
+            flow.Items.Add(new DocumentFlowItem { Content = new FlowDocument().Add(visual) });
+        }
+
+        return flow;
     }
 
     private sealed class CountedPart(Visual owner) : IVisualElement, ITrackedElement

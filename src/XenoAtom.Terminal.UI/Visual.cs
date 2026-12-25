@@ -909,6 +909,26 @@ public abstract partial class Visual : DispatcherObject, IVisualElement, ITracke
     }
 
     /// <summary>
+    /// Gets a value indicating whether an app depends on what this visual does: it is in the tree of the app, or a control there
+    /// measures it.
+    /// </summary>
+    internal bool IsRunByApp
+    {
+        get
+        {
+            for (var visual = this; visual is not null; visual = visual.Parent ?? visual.MeasuringControl)
+            {
+                if (visual.App is not null)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+    }
+
+    /// <summary>
     /// Gets a value indicating whether this visual is or was part of a running app.
     /// </summary>
     internal bool HasBeenAttached { get; private set; }
@@ -1880,6 +1900,11 @@ public abstract partial class Visual : DispatcherObject, IVisualElement, ITracke
     internal bool IsMeasureDirty => _measureDirty;
 
     /// <summary>
+    /// Gets a value indicating whether <see cref="Arrange(Rectangle)"/> has to run again.
+    /// </summary>
+    internal bool IsArrangeDirty => _arrangeDirty;
+
+    /// <summary>
     /// Gets the results of <see cref="Measure(in LayoutConstraints)"/> that the layout of the parent relies on.
     /// </summary>
     /// <param name="pass">The running pass.</param>
@@ -1888,11 +1913,6 @@ public abstract partial class Visual : DispatcherObject, IVisualElement, ITracke
         => !_measureDirty && (_measureUsedInPass == pass || (_isMeasureUsedByMeasure && Parent is { _measureDirty: false }))
             ? new UsedMeasures(_lastMeasureConstraints, MeasureHints, _earlierMeasuresHash)
             : null;
-
-    /// <summary>
-    /// Gets a value indicating whether <see cref="Arrange(Rectangle)"/> has to run again.
-    /// </summary>
-    internal bool IsArrangeDirty => _arrangeDirty;
 
     /// <summary>
     /// Gets a value indicating whether <see cref="Measure(in LayoutConstraints)"/> still gives the results that the parent has used.

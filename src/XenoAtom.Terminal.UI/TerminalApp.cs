@@ -2173,6 +2173,9 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
     /// <exception cref="InvalidOperationException">An element belongs to a running app on another thread.</exception>
     internal void KeepOutsideElements(object reader, Visual visual, DependencyKind kind, IReadOnlyCollection<Binding> reads)
     {
+        // When an element leaves the visual, the layout of the visual runs again and does not read it any more. Its updates do not run
+        // again, and a part of it, such as a block that is out of the view, is not measured again either.
+        var isRunAgain = ReferenceEquals(reader, visual) && kind is not (DependencyKind.DynamicUpdate or DependencyKind.PrepareChildren);
         List<ITrackedElement>? outsideElements = null;
         foreach (var binding in reads)
         {
@@ -2186,7 +2189,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
                 continue;
             }
 
-            if (!ReferenceEquals(element.FindNearest<DispatcherObject>(), visual) && IsReadFromOutside(element, visual, kind))
+            if (!ReferenceEquals(element.FindNearest<DispatcherObject>(), visual) && IsReadFromOutside(element, visual, isRunAgain))
             {
                 (outsideElements ??= []).Add(element);
             }
@@ -2233,7 +2236,7 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
     /// <summary>
     /// Gets a value indicating whether a visual still depends on an element after the element has left the tree.
     /// </summary>
-    private static bool IsReadFromOutside(ITrackedElement element, ITrackedElement reader, DependencyKind kind)
+    private static bool IsReadFromOutside(ITrackedElement element, ITrackedElement reader, bool isRunAgain)
     {
         // An item, such as the one of a chart, is no visual. The control that holds it draws it.
         if (element.FindNearest<Visual>() is not { } visual)
@@ -2241,8 +2244,8 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
             return true;
         }
 
-        // What is inside the visual leaves with it. The layout of what is around it runs again, but not its updates.
-        return !reader.IsInside(visual) && (kind is DependencyKind.DynamicUpdate or DependencyKind.PrepareChildren || !visual.IsInside(reader));
+        // What is inside the visual leaves with it.
+        return !reader.IsInside(visual) && (!isRunAgain || !visual.IsInside(reader));
     }
 
     internal void UnregisterDependencies(Visual visual)
