@@ -1886,6 +1886,11 @@ public abstract partial class Visual : DispatcherObject, IVisualElement, ITracke
             : null;
 
     /// <summary>
+    /// Gets a value indicating whether <see cref="Arrange(Rectangle)"/> has to run again.
+    /// </summary>
+    internal bool IsArrangeDirty => _arrangeDirty;
+
+    /// <summary>
     /// Gets a value indicating whether <see cref="Measure(in LayoutConstraints)"/> still gives the results that the parent has used.
     /// </summary>
     /// <returns><see langword="false"/> also when only another run could tell.</returns>

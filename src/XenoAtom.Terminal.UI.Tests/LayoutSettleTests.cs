@@ -73,6 +73,39 @@ public sealed class LayoutSettleTests
     }
 
     [TestMethod]
+    public void VisualMeasuredAgainAfterAWrite_WithTheSameSize_IsArrangedAgain()
+    {
+        var source = new State<int>(3);
+        var written = new State<int>(3);
+        var measured = 0;
+        var arranged = 0;
+        var writer = new Bar(() => new Size(written.Value = source.Value, 1));
+
+        var reader = new Bar(
+            () =>
+            {
+                measured = written.Value;
+                return new Size(10, 1);
+            },
+            () => arranged = measured);
+
+        // It is measured again because the constraints change. Every size stays the same, so it has no reason to arrange the reader.
+        var frame = new Host(reader, static (child, _) => child.Measure(LayoutConstraints.FromMaxSize(new Size(10, 1))).Natural);
+        var root = new Host(new VStack(writer, frame), (child, constraints) =>
+        {
+            child.Measure(new LayoutConstraints(0, 20, 0, constraints.MaxHeight));
+            return child.Measure(constraints).Natural;
+        });
+        using var app = new LayoutTestApp(root, 30, 4);
+
+        source.Value = 7;
+        app.Settle();
+
+        Assert.AreEqual(7, arranged);
+        Assert.AreEqual(1, app.App.LastLayoutPassCount);
+    }
+
+    [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public void VisualMeasuredAgainInArrange_AfterAWrite_StillReachesTheSizeOfItsParent(bool sameConstraints)

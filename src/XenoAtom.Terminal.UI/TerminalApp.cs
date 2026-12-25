@@ -2113,8 +2113,19 @@ public sealed partial class TerminalApp : DispatcherObject, IAsyncDisposable, IV
         var marked = false;
         foreach (var (visual, before) in _measuresBeforeChange)
         {
-            if (!ReferenceEquals(visual.App, this) || !IsOutdated(visual, before))
+            if (!ReferenceEquals(visual.App, this))
             {
+                continue;
+            }
+
+            if (!IsOutdated(visual, before))
+            {
+                // It has been measured again. When its size is the same, what contains it can have no other reason to arrange it again.
+                if (visual.IsArrangeDirty)
+                {
+                    visual.MarkArrangeDirty();
+                }
+
                 continue;
             }
 
