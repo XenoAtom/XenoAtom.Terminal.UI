@@ -616,16 +616,9 @@ public sealed class BindingManager
         => NotifyValueChanged(owner, accessor, isList: true);
 
     /// <summary>
-    /// Tells that a part of a control, such as a node of a tree, has another owner or none.
+    /// Tells that a part of a control, such as a node of a tree, has another container or none.
     /// </summary>
-    internal void MarkPartMoved(object? newOwner)
-    {
-        Volatile.Write(ref _partsVersion, _partsVersion + 1);
-        if (newOwner is ITrackedElement owner && Threading.Dispatcher.Current.AttachedApp is { } app)
-        {
-            app.Ownership.KeepOwnerOfPart(owner);
-        }
-    }
+    internal void MarkPartMoved() => Volatile.Write(ref _partsVersion, _partsVersion + 1);
 
     private void NotifyValueChanged(object owner, BindingAccessor accessor, bool isList)
     {

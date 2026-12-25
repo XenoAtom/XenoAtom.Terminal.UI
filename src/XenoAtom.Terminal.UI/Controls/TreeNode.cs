@@ -59,6 +59,8 @@ public sealed partial class TreeNode : IVisualElement, ITrackedElement
 
     ITrackedElement? ITrackedElement.Container => Parent ?? (ITrackedElement?)_owner;
 
+    bool ITrackedElement.HasParts => Children.HasItems;
+
     /// <summary>
     /// Gets the child nodes collection.
     /// </summary>

@@ -20,6 +20,11 @@ internal interface ITrackedElement
     /// such as the content of a tab page that is closed.
     /// </summary>
     bool IsInPlace => Container is not null;
+
+    /// <summary>
+    /// Gets a value indicating whether this element is the container of others, or can be without knowing it.
+    /// </summary>
+    bool HasParts => true;
 }
 
 /// <summary>

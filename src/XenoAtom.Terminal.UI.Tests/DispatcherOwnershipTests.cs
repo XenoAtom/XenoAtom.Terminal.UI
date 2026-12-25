@@ -2,7 +2,9 @@
 // Licensed under the BSD-Clause 2 license.
 // See license.txt file in the project root for full license information.
 
+using System.Diagnostics;
 using XenoAtom.Terminal.Backends;
+using XenoAtom.Terminal.UI.Collections;
 using XenoAtom.Terminal.UI.Controls;
 using XenoAtom.Terminal.UI.Geometry;
 using XenoAtom.Terminal.UI.Hosting;
@@ -720,6 +722,55 @@ public sealed class DispatcherOwnershipTests
 
         second.Roots.Clear();
         TestThreads.Run(() => Assert.IsTrue(second.CheckAccess()));
+    }
+
+    [TestMethod]
+    public void PartReadByAnApp_ThatAnElementOfAnotherAppRefuses_StaysWhereItWas()
+    {
+        var menu = new MenuItem("menu");
+        var item = new MenuItem("item");
+        using var app = new LayoutTestApp(new MenuBar { Items = { menu } });
+
+        TestThreads.Run(() =>
+        {
+            using var otherApp = new LayoutTestApp(new TextBlock(() => $"{item.IsEnabled}"));
+            Assert.Throws<InvalidOperationException>(() => menu.Items.Add(item));
+            Assert.IsEmpty(menu.Items);
+
+            item.IsEnabled = false;
+            otherApp.Settle();
+            Assert.AreEqual("False", otherApp.Row(0));
+        });
+    }
+
+    [TestMethod]
+    public void PartReadByTheApp_CanBeInAListOfAnyObject()
+    {
+        var node = new TreeNode("node");
+        using var app = new LayoutTestApp(new TextBlock(() => $"{node.IsExpanded}"));
+        var added = 0;
+        var list = new BindableList<TreeNode>(new object(), "Nodes", onAdding: _ => added++) { node };
+
+        Assert.HasCount(1, list);
+        Assert.AreEqual(1, added);
+    }
+
+    [TestMethod]
+    public void DeepTree_BuiltWhileTheAppReadsAPart_DoesNotLookAtAllNodesAboveEachOne()
+    {
+        const int depth = 20_000;
+        var node = new TreeNode("node");
+        using var app = new LayoutTestApp(new TextBlock(() => $"{node.IsExpanded}"));
+        var nodes = Enumerable.Range(0, depth).Select(static _ => new TreeNode("node")).ToArray();
+
+        // Each node above another one takes a few nanoseconds: together they are 200 million.
+        var start = Stopwatch.GetTimestamp();
+        for (var i = 1; i < depth; i++)
+        {
+            nodes[i - 1].Children.Add(nodes[i]);
+        }
+
+        Assert.IsLessThan(200, Stopwatch.GetElapsedTime(start).TotalMilliseconds);
     }
 
     [TestMethod]

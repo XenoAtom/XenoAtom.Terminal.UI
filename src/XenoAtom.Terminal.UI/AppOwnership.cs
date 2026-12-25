@@ -82,17 +82,17 @@ internal sealed class AppOwnership(TerminalApp app)
     }
 
     /// <summary>
-    /// Keeps the object that has received a part, which can hold one that a visual depends on. <see cref="TryRelease"/> finds out whether
-    /// it does.
+    /// Gets the object that is about to hold a part, when a visual depends on this part or can depend on one inside it.
+    /// </summary>
+    public DispatcherObject? FindOwnerOfPart(ITrackedElement? container, ITrackedElement part)
+        => _parts.Count != 0 && (part.HasParts || _parts.ContainsKey(part)) ? container.FindNearest<DispatcherObject>() : null;
+
+    /// <summary>
+    /// Keeps an object that can hold a part that a visual depends on. <see cref="TryRelease"/> finds out whether it does.
     /// </summary>
     /// <exception cref="InvalidOperationException">The object belongs to a running app on another thread.</exception>
-    public void KeepOwnerOfPart(ITrackedElement owner)
+    public void Keep(DispatcherObject element)
     {
-        if (_parts.Count == 0 || owner.FindNearest<DispatcherObject>() is not { } element)
-        {
-            return;
-        }
-
         element.ReleaseFromPreviousApp();
         lock (_lock)
         {

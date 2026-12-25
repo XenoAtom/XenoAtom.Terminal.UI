@@ -299,6 +299,31 @@ public sealed class LayoutSettleTests
     }
 
     [TestMethod]
+    public void ListThatAnUpdateFailsToFill_IsNoChange()
+    {
+        var list = new BindableList<string>();
+        var runs = 0;
+        var label = new TextBlock().Update(label =>
+        {
+            runs++;
+            if (list.Count == 0)
+            {
+                Assert.Throws<OperationCanceledException>(() => list.AddRange(GetItems()));
+            }
+        });
+        using var app = new LayoutTestApp(label, 30, 4);
+
+        Assert.AreEqual(1, runs);
+
+        static IEnumerable<string> GetItems()
+        {
+            yield return GetItem();
+        }
+
+        static string GetItem() => throw new OperationCanceledException();
+    }
+
+    [TestMethod]
     public void ListChangedByAChild_MeasuresTheParentThatReadIt()
     {
         var items = new BindableList<string>();

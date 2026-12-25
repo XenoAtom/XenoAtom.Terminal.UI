@@ -14,9 +14,6 @@ namespace XenoAtom.Terminal.UI.Collections;
 /// <typeparam name="T">The item type.</typeparam>
 public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResettable
 {
-    // A dispatcher object belongs to a thread itself. Any other item belongs to that of the control that holds it.
-    private static readonly bool AreItemsParts = !typeof(Threading.DispatcherObject).IsAssignableFrom(typeof(T));
-
     private readonly object _owner;
     private readonly BindingAccessor _accessor;
     private readonly List<T> _items;
@@ -62,6 +59,11 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
     internal object Owner => _owner;
 
     internal BindingAccessor Accessor => _accessor;
+
+    /// <summary>
+    /// Gets a value indicating whether the list has items. The caller does not depend on it.
+    /// </summary>
+    internal bool HasItems => _items.Count != 0;
 
     /// <summary>
     /// Gets a monotonically increasing version number that changes whenever the list is mutated.
@@ -140,19 +142,7 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
     {
         ArgumentNullException.ThrowIfNull(items);
 
-        BeginChange();
-        try
-        {
-            foreach (var item in items)
-            {
-                AddItem(item);
-            }
-        }
-        finally
-        {
-            // The items before one that fails stay in the list.
-            BindingManager.Current.NotifyListChanged(_owner, _accessor);
-        }
+        AddItems(items);
     }
 
     /// <summary>
@@ -167,18 +157,7 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
             return;
         }
 
-        BeginChange();
-        try
-        {
-            foreach (var item in items)
-            {
-                AddItem(item);
-            }
-        }
-        finally
-        {
-            BindingManager.Current.NotifyListChanged(_owner, _accessor);
-        }
+        AddItems(items);
     }
 
     /// <inheritdoc />
@@ -341,6 +320,28 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
         }
     }
 
+    private void AddItems(IEnumerable<T> items)
+    {
+        BeginChange();
+        var isChanged = false;
+        try
+        {
+            foreach (var item in items)
+            {
+                AddItem(item);
+                isChanged = true;
+            }
+        }
+        finally
+        {
+            // The items before one that fails stay in the list.
+            if (isChanged)
+            {
+                BindingManager.Current.NotifyListChanged(_owner, _accessor);
+            }
+        }
+    }
+
     private void AddItem(T item)
     {
         if (typeof(T).IsClass)
@@ -354,24 +355,52 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
 
     private void AttachItem(T item)
     {
-        if (item is IVisualElement)
+        var dispatcherObject = item as Threading.DispatcherObject;
+        if (dispatcherObject is not null && item is IVisualElement)
         {
-            (item as Threading.DispatcherObject)?.VerifyAccess();
+            dispatcherObject.VerifyAccess();
         }
 
-        if (_onAdding is not null)
+        if (_onAdding is null)
+        {
+            return;
+        }
+
+        // A dispatcher object belongs to a thread itself. A part, such as a node of a tree, belongs to that of the control that holds it.
+        if (dispatcherObject is not null || item is not ITrackedElement part)
         {
             _onAdding(item);
-            MarkPartMoved(_owner);
+            return;
+        }
+
+        // The owner can refuse the item, which must not have moved then. It can also have been set free until the item is there.
+        var ownership = Threading.Dispatcher.Current.AttachedApp?.Ownership;
+        var newOwner = ownership?.FindOwnerOfPart(_owner as ITrackedElement, part);
+        if (newOwner is not null)
+        {
+            ownership!.Keep(newOwner);
+        }
+
+        _onAdding(item);
+        BindingManager.Current.MarkPartMoved();
+        if (newOwner is not null)
+        {
+            ownership!.Keep(newOwner);
         }
     }
 
     private void DetachItem(T item)
     {
-        if (_onRemoving is not null)
+        if (_onRemoving is null)
         {
-            _onRemoving(item);
-            MarkPartMoved(null);
+            return;
+        }
+
+        _onRemoving(item);
+        if (item is ITrackedElement and not Threading.DispatcherObject)
+        {
+            // For each item: another thread can ask for the control that holds it before the list announces its change.
+            BindingManager.Current.MarkPartMoved();
         }
     }
 
@@ -385,15 +414,6 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
         for (var i = 0; i < count; i++)
         {
             DetachItem(_items[index + i]);
-        }
-    }
-
-    // For each item: another thread can ask for the control that holds it before the list announces its change.
-    private static void MarkPartMoved(object? newOwner)
-    {
-        if (AreItemsParts)
-        {
-            BindingManager.Current.MarkPartMoved(newOwner);
         }
     }
 
