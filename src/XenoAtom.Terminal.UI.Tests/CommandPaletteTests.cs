@@ -1038,42 +1038,57 @@ public sealed class CommandPaletteTests
     [DataRow("closed")]
     public void CommandPalette_Enter_Does_Not_Run_A_Command_That_A_Predicate_Takes_Away(string kind)
     {
-        var invoked = "";
-        var isAvailable = true;
-        var isChanging = false;
-        var palette = new CommandPalette();
-        LayoutTestApp? app = null;
-        var hello = CreateCommand("Hello", _ => invoked += "Hello", canExecute: _ => isAvailable);
-        var other = CreateCommand("Other", _ => invoked += "Other", isVisible: _ =>
+        // Each predicate, that of the command itself included, takes the command away the first or a later time that it is called.
+        for (var predicate = 0; predicate < 3; predicate++)
         {
-            if (isChanging)
+            for (var call = 1; call <= 4; call++)
             {
-                isChanging = false;
-                switch (kind)
+                var invoked = "";
+                var isAvailable = true;
+                var isTakenAway = false;
+                var calls = new int[3];
+                int? changingPredicate = null;
+                var palette = new CommandPalette();
+                LayoutTestApp? app = null;
+                Command? hello = null;
+                hello = CreateCommand("Hello", _ => invoked += "Hello", canExecute: _ => ChangeAt(0) && isAvailable);
+                var other = CreateCommand("Other", _ => invoked += "Other", isVisible: _ => ChangeAt(1));
+                var last = CreateCommand("Last", _ => invoked += "Last", isVisible: _ => ChangeAt(2));
+                using (app = OpenPalette(palette, isInWindow: true, hello, other, last))
                 {
-                    case "disabled":
-                        isAvailable = false;
-                        break;
-                    case "removed":
-                        app!.App.GlobalCommands.Remove(hello);
-                        break;
-                    case "not found":
-                        palette.QueryText = "Other";
-                        break;
-                    case "closed":
-                        palette.Close();
-                        break;
+                    changingPredicate = predicate;
+                    app.SendKey(TerminalKey.Enter);
+                }
+
+                Assert.AreEqual(isTakenAway ? "" : "Hello", invoked, $"predicate {predicate}, call {call}");
+
+                bool ChangeAt(int index)
+                {
+                    if (changingPredicate != index || ++calls[index] != call || invoked != "")
+                    {
+                        return true;
+                    }
+
+                    isTakenAway = true;
+                    switch (kind)
+                    {
+                        case "disabled":
+                            isAvailable = false;
+                            break;
+                        case "removed":
+                            app!.App.GlobalCommands.Remove(hello!);
+                            break;
+                        case "not found":
+                            palette.QueryText = "Other";
+                            break;
+                        case "closed":
+                            palette.Close();
+                            break;
+                    }
+
+                    return true;
                 }
             }
-
-            return true;
-        });
-        using (app = OpenPalette(palette, isInWindow: true, hello, other))
-        {
-            isChanging = true;
-            app.SendKey(TerminalKey.Enter);
-            Assert.IsFalse(isChanging);
-            Assert.AreEqual("", invoked);
         }
     }
 

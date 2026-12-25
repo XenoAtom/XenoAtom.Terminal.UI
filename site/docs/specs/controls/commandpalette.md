@@ -189,7 +189,8 @@ While open:
 - `Tab` stays within the palette (search box ↔ results list)
 - `Enter` in the search box executes the currently highlighted result
 - the results are computed again before a command is executed: a command that is no longer visible or enabled is not executed, and
-  no other command takes its place
+  no other command takes its place. This includes a command that a predicate takes away meanwhile: it removes or disables the
+  command, changes the query or closes the palette
 - `Down` in the search box moves focus into the results and advances from the default highlighted first item
 - global commands that conflict should not execute (palette should capture key events)
 

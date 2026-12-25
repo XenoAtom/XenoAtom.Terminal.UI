@@ -260,7 +260,7 @@ public sealed partial class CommandPalette : Visual
         }
 
         // PrepareChildren runs again when anything changes that a predicate of a command reads here.
-        var query = (QueryText ?? string.Empty).Trim();
+        var query = GetQuery();
         CommandQuery.Collect(app, focus, CommandPresentation.CommandPalette, _collectedCommands);
         FindMatches(query);
 
@@ -621,10 +621,9 @@ public sealed partial class CommandPalette : Visual
             return;
         }
 
-        // The app can have changed since the last layout, and a predicate can change it once more while the results are computed.
-        // Only a command that the palette shows after that can run.
+        // The app can have changed since the last layout. Only a command that the palette still shows can run.
         var command = _results.Items[index].Command;
-        if (!RefreshResults() || !RefreshResults())
+        if (!RefreshResults())
         {
             return;
         }
@@ -633,7 +632,8 @@ public sealed partial class CommandPalette : Visual
         {
             if (ReferenceEquals(item.Command, command))
             {
-                if (item.IsEnabled)
+                // A predicate of any command can change the app as well. Those of this command are the last to run before it does.
+                if (command.IsVisibleFor(item.Target) && command.CanExecuteFor(item.Target) && IsAvailable(item))
                 {
                     command.Execute(item.Target);
                     Close();
@@ -643,6 +643,23 @@ public sealed partial class CommandPalette : Visual
             }
         }
     }
+
+    /// <summary>
+    /// Gets a value indicating whether the palette is open and can find a command, without a call of its predicates.
+    /// </summary>
+    private bool IsAvailable(ResolvedCommand item)
+    {
+        if ((App ?? _hostDialog?.App) is not { } app || !ReferenceEquals(item.Target.App, app))
+        {
+            return false;
+        }
+
+        var commands = item.IsGlobal ? app.GlobalCommands : item.Target.Commands;
+        var query = GetQuery();
+        return commands.Contains(item.Command) && (query.Length == 0 || GetMatchScore(item.Command, query) != int.MaxValue);
+    }
+
+    private string GetQuery() => (QueryText ?? string.Empty).Trim();
 
     private void OnPaletteKeyDown(KeyEventArgs e, bool fromSearch)
     {
