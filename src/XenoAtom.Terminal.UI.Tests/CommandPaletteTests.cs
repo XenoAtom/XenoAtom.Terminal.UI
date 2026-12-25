@@ -1033,6 +1033,7 @@ public sealed class CommandPaletteTests
 
     [TestMethod]
     [DataRow("disabled")]
+    [DataRow("hidden")]
     [DataRow("removed")]
     [DataRow("not found")]
     [DataRow("closed")]
@@ -1044,14 +1045,15 @@ public sealed class CommandPaletteTests
             for (var call = 1; call <= 4; call++)
             {
                 var invoked = "";
-                var isAvailable = true;
+                var isEnabled = true;
+                var isVisible = true;
                 var isTakenAway = false;
                 var calls = new int[3];
                 int? changingPredicate = null;
                 var palette = new CommandPalette();
                 LayoutTestApp? app = null;
                 Command? hello = null;
-                hello = CreateCommand("Hello", _ => invoked += "Hello", canExecute: _ => ChangeAt(0) && isAvailable);
+                hello = CreateCommand("Hello", _ => invoked += "Hello", isVisible: _ => isVisible, canExecute: _ => ChangeAt(0) && isEnabled);
                 var other = CreateCommand("Other", _ => invoked += "Other", isVisible: _ => ChangeAt(1));
                 var last = CreateCommand("Last", _ => invoked += "Last", isVisible: _ => ChangeAt(2));
                 using (app = OpenPalette(palette, isInWindow: true, hello, other, last))
@@ -1073,7 +1075,10 @@ public sealed class CommandPaletteTests
                     switch (kind)
                     {
                         case "disabled":
-                            isAvailable = false;
+                            isEnabled = false;
+                            break;
+                        case "hidden":
+                            isVisible = false;
                             break;
                         case "removed":
                             app!.App.GlobalCommands.Remove(hello!);
@@ -1090,6 +1095,94 @@ public sealed class CommandPaletteTests
                 }
             }
         }
+    }
+
+    [TestMethod]
+    [DataRow("focus removed")]
+    [DataRow("focus moved")]
+    [DataRow("target removed")]
+    [DataRow("local command replaced")]
+    [DataRow("global command replaced")]
+    [DataRow("nothing")]
+    public void CommandPalette_Enter_Does_Not_Run_A_Command_That_The_Focus_Does_Not_Lead_To_Any_More(string kind)
+    {
+        var invoked = "";
+        var isArmed = false;
+        var focused = new TextBox("text");
+        var target = new VStack(focused);
+        var otherPlace = new VStack();
+        var root = new VStack(target, otherPlace);
+        var command = CreateCommand("Hello", _ => invoked += "Hello");
+        var palette = new CommandPalette();
+        using var app = new LayoutTestApp(root, 60, 14);
+        app.App.Focus(focused);
+        if (kind == "global command replaced")
+        {
+            app.App.AddGlobalCommand(command);
+        }
+        else
+        {
+            target.AddCommand(command);
+        }
+
+        app.App.AddGlobalCommand(CreateCommand("Other", _ => invoked += "Other", isVisible: _ =>
+        {
+            if (isArmed)
+            {
+                isArmed = false;
+                Change();
+            }
+
+            return true;
+        }));
+        palette.Show();
+        app.Settle();
+
+        isArmed = true;
+        app.SendKey(TerminalKey.Enter);
+        Assert.IsFalse(isArmed);
+        Assert.AreEqual(kind == "nothing" ? "Hello" : "", invoked);
+
+        void Change()
+        {
+            switch (kind)
+            {
+                case "focus removed":
+                    target.Children.Remove(focused);
+                    break;
+                case "focus moved":
+                    target.Children.Remove(focused);
+                    otherPlace.Children.Add(focused);
+                    break;
+                case "target removed":
+                    root.Children.Remove(target);
+                    break;
+                case "local command replaced":
+                case "global command replaced":
+                    focused.AddCommand(new Command { Id = command.Id, LabelMarkup = "Replaced", Presentation = CommandPresentation.CommandPalette, Execute = _ => invoked += "Replaced" });
+                    break;
+            }
+        }
+    }
+
+    [TestMethod]
+    public void CommandPalette_Enter_Runs_A_Command_When_A_Predicate_Changes_Something_Each_Time()
+    {
+        var invoked = "";
+        var count = 0;
+        var calls = new State<int>(0);
+        var palette = new CommandPalette();
+        using var app = OpenPalette(
+            palette,
+            isInWindow: true,
+            CreateCommand("Hello", _ => invoked += "Hello", canExecute: _ =>
+            {
+                calls.Value = ++count;
+                return true;
+            }));
+
+        app.SendKey(TerminalKey.Enter);
+        Assert.AreEqual("Hello", invoked);
     }
 
     [TestMethod]

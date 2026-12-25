@@ -260,7 +260,7 @@ public sealed partial class CommandPalette : Visual
         }
 
         // PrepareChildren runs again when anything changes that a predicate of a command reads here.
-        var query = GetQuery();
+        var query = (QueryText ?? string.Empty).Trim();
         CommandQuery.Collect(app, focus, CommandPresentation.CommandPalette, _collectedCommands);
         FindMatches(query);
 
@@ -621,45 +621,59 @@ public sealed partial class CommandPalette : Visual
             return;
         }
 
-        // The app can have changed since the last layout. Only a command that the palette still shows can run.
         var command = _results.Items[index].Command;
-        if (!RefreshResults())
+        if (FindTarget(command) is { } target)
         {
-            return;
-        }
-
-        foreach (var item in _results.Items)
-        {
-            if (ReferenceEquals(item.Command, command))
-            {
-                // A predicate of any command can change the app as well. Those of this command are the last to run before it does.
-                if (command.IsVisibleFor(item.Target) && command.CanExecuteFor(item.Target) && IsAvailable(item))
-                {
-                    command.Execute(item.Target);
-                    Close();
-                }
-
-                return;
-            }
+            command.Execute(target);
+            Close();
         }
     }
 
     /// <summary>
-    /// Gets a value indicating whether the palette is open and can find a command, without a call of its predicates.
+    /// Gets the target of a command that the palette still finds and that can run now.
     /// </summary>
-    private bool IsAvailable(ResolvedCommand item)
+    /// <remarks>
+    /// The app can have changed since the last layout, and a predicate of any command can change it as well. The palette looks again
+    /// until no predicate does.
+    /// </remarks>
+    private Visual? FindTarget(Command command)
     {
-        if ((App ?? _hostDialog?.App) is not { } app || !ReferenceEquals(item.Target.App, app))
+        // A predicate that changes something each time that it is called, such as a counter, must not keep the command from running.
+        const int MaxLooks = 8;
+
+        for (var look = 1; ; look++)
         {
-            return false;
+            var clock = BindingManager.Current.Clock;
+            if (!RefreshResults() || FindResult() is not { } target)
+            {
+                return null;
+            }
+
+            // Those of the command itself are the last ones: they can depend on a value that announces no change.
+            if (!command.CanExecuteFor(target) || !command.IsVisibleFor(target))
+            {
+                return null;
+            }
+
+            if (clock == BindingManager.Current.Clock || look == MaxLooks)
+            {
+                return target;
+            }
         }
 
-        var commands = item.IsGlobal ? app.GlobalCommands : item.Target.Commands;
-        var query = GetQuery();
-        return commands.Contains(item.Command) && (query.Length == 0 || GetMatchScore(item.Command, query) != int.MaxValue);
-    }
+        Visual? FindResult()
+        {
+            foreach (var item in _results.Items)
+            {
+                if (ReferenceEquals(item.Command, command))
+                {
+                    return item.Target;
+                }
+            }
 
-    private string GetQuery() => (QueryText ?? string.Empty).Trim();
+            return null;
+        }
+    }
 
     private void OnPaletteKeyDown(KeyEventArgs e, bool fromSearch)
     {
