@@ -25,6 +25,9 @@ internal sealed class DetachedSizeWatcher<TKey>(Visual owner, Action<TKey> onOut
     private readonly BindingDependencyIndex<TKey> _index = new();
     private readonly ConditionalWeakTable<Visual, RecyclableVisual> _recyclableVisuals = new();
     private readonly HashSet<Binding> _reads = new(BindingReferenceComparer.Instance);
+
+    // The visuals that are on their way out of the tree, without the recyclable ones that have changed since.
+    private readonly List<Visual> _leavingVisuals = [];
     private TerminalApp? _app;
 
     /// <summary>
@@ -71,33 +74,37 @@ internal sealed class DetachedSizeWatcher<TKey>(Visual owner, Action<TKey> onOut
 
     /// <summary>
     /// Measures a visual that the control does not show and watches the result. A visual without a parent has the styles that it would
-    /// have as a child of the control.
+    /// have as a child of the control. One that something else holds has the styles of that place until it leaves it.
     /// </summary>
     public Size Measure(TKey key, Visual visual, in LayoutConstraints constraints)
     {
-        if (visual.App is not null)
-        {
-            // Something else shows it. The app runs its phases and knows what they have read.
-            visual.Measure(constraints);
-            visual.CollectSizeReads(_reads);
-            AddReads(key, visual);
-            KeepOutsideElements(key);
-            _reads.Clear();
-            return visual.DesiredSize;
-        }
-
         // The visual can hold another control that measures hidden visuals.
         var outerReads = BindingManager.Current.CollectDetachedReads(_reads);
         try
         {
-            visual.MeasuringControl = owner;
-            visual.ResetPhasesOfTree();
+            if (visual.App is null)
+            {
+                visual.MeasuringControl = owner;
+                visual.ResetPhasesOfTree();
+            }
+
             visual.Measure(constraints);
         }
         finally
         {
             visual.MeasuringControl = null;
             BindingManager.Current.CollectDetachedReads(outerReads);
+        }
+
+        if (visual.App is not null)
+        {
+            // The app that shows the visual runs its phases, and knows what they have read.
+            visual.CollectSizeReads(_reads);
+        }
+
+        if (visual.App is not null || visual.Parent is not null)
+        {
+            _reads.Add(visual.WatchPlace());
         }
 
         AddReads(key, visual);
@@ -113,7 +120,7 @@ internal sealed class DetachedSizeWatcher<TKey>(Visual owner, Action<TKey> onOut
     /// <param name="key">The key of the size.</param>
     /// <param name="visual">The visual.</param>
     /// <param name="remove">Removes the visual from the tree.</param>
-    /// <returns><see langword="false"/> when the size is already out of date.</returns>
+    /// <returns><see langword="false"/> when the size is out of date already.</returns>
     public bool TakeOver(TKey key, Visual visual, Action<TKey> remove)
     {
         var isUpToDate = _app is null || !_app.HasPendingSizeChange(visual);
@@ -122,9 +129,19 @@ internal sealed class DetachedSizeWatcher<TKey>(Visual owner, Action<TKey> onOut
         _reads.Clear();
 
         // The visual, or what it contains, can change when it leaves the tree. The app does not handle this any more.
-        remove(key);
+        _leavingVisuals.Add(visual);
+        bool isUnchanged;
+        try
+        {
+            remove(key);
+        }
+        finally
+        {
+            isUnchanged = _leavingVisuals.Remove(visual);
+        }
+
         KeepOutsideElements(key);
-        return isUpToDate;
+        return isUpToDate && isUnchanged;
     }
 
     /// <summary>
@@ -214,15 +231,28 @@ internal sealed class DetachedSizeWatcher<TKey>(Visual owner, Action<TKey> onOut
             }
         }
 
+        for (var i = 0; i < _leavingVisuals.Count; i++)
+        {
+            if (FindReader(_leavingVisuals[i], binding) is not null)
+            {
+                _leavingVisuals.RemoveAt(i);
+                return;
+            }
+        }
+
         if (binding.Owner is not IVisualElement { App: not null }
             && GetOutermostVisual(binding.Owner) is { } visual
-            && _recyclableVisuals.TryGetValue(visual, out var recyclable)
-            && recyclable.Key is { } recyclableKey
-            && recyclable.Reads.Contains(binding))
+            && FindReader(visual, binding)?.Key is { } recyclableKey)
         {
             onOutdated(recyclableKey);
         }
     }
+
+    /// <summary>
+    /// Gets the entry of a recyclable visual when its size depends on a value of its own.
+    /// </summary>
+    private RecyclableVisual? FindReader(Visual visual, Binding binding)
+        => _recyclableVisuals.TryGetValue(visual, out var recyclable) && recyclable.Reads.Contains(binding) ? recyclable : null;
 
     private static Visual? GetOutermostVisual(object element)
     {

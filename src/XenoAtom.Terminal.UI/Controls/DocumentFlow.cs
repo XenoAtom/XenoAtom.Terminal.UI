@@ -1281,18 +1281,24 @@ public sealed partial class DocumentFlow : Visual, IScrollable
         private void DeactivateBlock(BlockEntry block, bool storeVisual = true)
         {
             var visual = block.Visual!;
+            var isUpToDate = true;
             if (block.IsRemoved)
             {
                 RemoveVisual(block);
             }
-            else if (!_hiddenBlocks.TakeOver(block, visual, _removeVisual))
+            else
             {
-                OnHiddenBlockOutdated(block);
+                isUpToDate = _hiddenBlocks.TakeOver(block, visual, _removeVisual);
             }
 
             if (storeVisual)
             {
                 StoreRecycledVisual(block.ReuseKey, visual);
+            }
+
+            if (!isUpToDate)
+            {
+                OnHiddenBlockOutdated(block);
             }
         }
 

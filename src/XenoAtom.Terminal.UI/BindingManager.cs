@@ -346,6 +346,23 @@ public sealed class BindingManager
     }
 
     /// <summary>
+    /// Gets a value indicating whether a tracking scope, the innermost or an outer one, is a phase of a visual that its size depends on.
+    /// </summary>
+    internal bool IsMeasuring(Visual visual)
+    {
+        for (var context = _tracking; context is not null; context = context.Next)
+        {
+            if (ReferenceEquals(context.Visual, visual)
+                && context.Phase is TerminalApp.DependencyKind.DynamicUpdate or TerminalApp.DependencyKind.PrepareChildren or TerminalApp.DependencyKind.Measure)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
     /// Sets where to add what visuals read that are not in the tree of an app. No app depends on them: whoever runs them has to know.
     /// </summary>
     /// <param name="reads">The set to add to, or <see langword="null"/> for none.</param>

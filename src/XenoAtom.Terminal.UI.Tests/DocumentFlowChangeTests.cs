@@ -115,6 +115,9 @@ public sealed class DocumentFlowChangeTests
     [DataRow("another visual of the block")]
     [DataRow("a state read by a created visual")]
     [DataRow("the released visual")]
+    [DataRow("the released visual of the block")]
+    [DataRow("an update of the released visual of the block")]
+    [DataRow("a child of the detached visual of the block")]
     public void Height_That_Changes_While_A_Block_Leaves_The_View_Is_Noticed(string kind)
     {
         var text = new TextBlock("x") { Wrap = true };
@@ -126,6 +129,11 @@ public sealed class DocumentFlowChangeTests
             "a state read by a created visual" => new FactoryBlock(
                 () => new VStack(new TextBlock(() => state.Value) { Wrap = true }, new DetachedVisual(_ => state.Value = ThreeRows))),
             "the released visual" => new FactoryBlock(() => text, _ => text.Text = ThreeRows),
+            "the released visual of the block" => new FactoryBlock(() => new TextBlock("x"), static visual => visual.MinHeight = 3),
+            "an update of the released visual of the block" => new FactoryBlock(
+                () => new TextBlock("x"),
+                static visual => visual.RegisterDynamicUpdate(static updated => updated.MinHeight = 3)),
+            "a child of the detached visual of the block" => new FactoryBlock(() => new VStack(new DetachedVisual(static visual => visual.MinHeight = 3))),
             _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unknown kind."),
         };
         var flow = CreateFlow();
@@ -140,47 +148,134 @@ public sealed class DocumentFlowChangeTests
     }
 
     [TestMethod]
-    [DataRow("is shown there")]
-    [DataRow("has left the view there")]
-    [DataRow("is removed there")]
-    [DataRow("is in a removed flow")]
-    public void Change_Of_A_Hidden_Block_Is_Noticed_When_Another_Flow_Has_Its_Visual(string kind)
+    public void Block_That_Leaves_The_View_Can_Change_And_Scroll()
+    {
+        var flow = CreateFlow();
+        flow.Items.Add(CreateItem(new FlowDocument().Add(new FactoryBlock(() => new TextBlock("x"), visual =>
+        {
+            visual.MinHeight = 3;
+            flow.ScrollToItem(10);
+        }))));
+        AddRows(flow, 39);
+        using var app = new LayoutTestApp(flow, Width, Height);
+
+        ScrollTo(app, flow, 20);
+
+        Assert.AreEqual(42, flow.Scroll.ExtentHeight);
+        Assert.AreEqual(12, flow.Scroll.OffsetY);
+    }
+
+    [TestMethod]
+    [DataRow("is shown there", false)]
+    [DataRow("has left the view there", false)]
+    [DataRow("is removed there", false)]
+    [DataRow("is in a removed flow", false)]
+    [DataRow("is shown there", true)]
+    [DataRow("has left the view there", true)]
+    [DataRow("is removed there", true)]
+    [DataRow("is in a removed flow", true)]
+    public void Change_Of_A_Hidden_Block_Is_Noticed_When_Another_Flow_Has_Its_Visual(string kind, bool isNested)
     {
         var text = new TextBlock("x") { Wrap = true };
-        var otherFlow = CreateFlow();
-        otherFlow.Items.Add(CreateItem(new FlowDocument().Add(text)));
-        AddRows(otherFlow, 39);
-        var root = new Grid { HorizontalAlignment = Align.Stretch, VerticalAlignment = Align.Stretch }
-            .Rows(new RowDefinition { Height = GridLength.Star(1) }, new RowDefinition { Height = GridLength.Star(1) })
-            .Columns(new ColumnDefinition { Width = GridLength.Star(1) });
-        root.Cell(otherFlow, row: 0, column: 0);
-        using var app = new LayoutTestApp(root, Width, 2 * Height);
-
-        var flow = CreateFlow();
-        AddRows(flow, 39);
-        flow.Items.Add(CreateItem(new FlowDocument().Add(text)));
-        root.Cell(flow, row: 1, column: 0);
-        app.Settle();
-        Assert.AreEqual(40, flow.Scroll.ExtentHeight);
+        using var flows = new FlowsWithSameVisual(text, isNested: isNested);
+        Assert.AreEqual(40, flows.Flow.Scroll.ExtentHeight);
 
         switch (kind)
         {
             case "has left the view there":
-                ScrollTo(app, otherFlow, 20);
+                ScrollTo(flows.App, flows.OtherFlow, 20);
                 break;
             case "is removed there":
-                otherFlow.Items.RemoveAt(0);
-                app.Settle();
+                flows.OtherFlow.Items.RemoveAt(0);
+                flows.App.Settle();
                 break;
             case "is in a removed flow":
-                root.Cells.RemoveAt(0);
-                app.Settle();
+                flows.RemoveOtherFlow();
                 break;
         }
 
         text.Text = ThreeRows;
-        app.Settle();
-        Assert.AreEqual(42, flow.Scroll.ExtentHeight);
+        flows.App.Settle();
+        Assert.AreEqual(42, flows.Flow.Scroll.ExtentHeight);
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void Hidden_Block_Has_The_Styles_Of_Its_Flow_Once_Another_Flow_Lets_Go_Of_Its_Visual(bool isRemoved)
+    {
+        using var flows = new FlowsWithSameVisual(
+            new StyledVisual(),
+            static (flow, otherFlow) =>
+            {
+                flow.SetStyle(new HeightStyle(4));
+                otherFlow.SetStyle(new HeightStyle(2));
+            });
+
+        if (isRemoved)
+        {
+            flows.OtherFlow.Items.RemoveAt(0);
+            flows.App.Settle();
+        }
+        else
+        {
+            ScrollTo(flows.App, flows.OtherFlow, 20);
+        }
+
+        Assert.AreEqual(39 + 4, flows.Flow.Scroll.ExtentHeight);
+
+        flows.Flow.SetStyle(new HeightStyle(5));
+        flows.App.Settle();
+        Assert.AreEqual(39 + 5, flows.Flow.Scroll.ExtentHeight);
+        Assert.AreEqual(isRemoved ? 39 : 39 + 2, flows.OtherFlow.Scroll.ExtentHeight);
+    }
+
+    [TestMethod]
+    public void Layout_Settles_When_Two_Flows_Measure_A_Visual_That_Replaces_Its_Child()
+    {
+        var visual = new ReplacingVisual();
+        using var flows = new FlowsWithSameVisual(visual, static (flow, _) => flow.ItemPadding = new Thickness(1, 0, 1, 0));
+        Assert.IsLessThanOrEqualTo(3, flows.App.App.LastLayoutPassCount);
+
+        visual.MinHeight = 3;
+        flows.App.Settle();
+
+        Assert.IsLessThanOrEqualTo(3, flows.App.App.LastLayoutPassCount);
+        Assert.AreEqual(42, flows.Flow.Scroll.ExtentHeight);
+        Assert.AreEqual(42, flows.OtherFlow.Scroll.ExtentHeight);
+    }
+
+    [TestMethod]
+    public void Visual_In_The_View_Keeps_Its_Layout_When_Another_Flow_Measures_It()
+    {
+        var text = new TextBlock("aaaa bbbb cccc dddd eeee") { Wrap = true };
+        using var flows = new FlowsWithSameVisual(text, static (flow, _) => flow.ItemPadding = new Thickness(9, 0, 9, 0));
+        Assert.AreEqual(39 + 3, flows.Flow.Scroll.ExtentHeight);
+        Assert.AreEqual("aaaa bbbb cccc dddd eeee", flows.App.Row(0).TrimEnd(' ', '█', '│', '▲'));
+        StringAssert.StartsWith(flows.App.Row(1), "row 0");
+    }
+
+    [TestMethod]
+    public void Hidden_Block_Does_Not_Keep_A_Flow_That_Has_Shown_Its_Visual()
+    {
+        using var flows = new FlowsWithSameVisual(new StyledVisual(), static (_, otherFlow) => otherFlow.SetStyle(new HeightStyle(2)));
+
+        var otherFlow = Remove(flows);
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        Assert.IsFalse(otherFlow.TryGetTarget(out _));
+        GC.KeepAlive(flows);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static WeakReference<DocumentFlow> Remove(FlowsWithSameVisual flows)
+        {
+            var removed = new WeakReference<DocumentFlow>(flows.OtherFlow);
+            flows.OtherFlow.Items.RemoveAt(0);
+            flows.App.Settle();
+            flows.RemoveOtherFlow();
+            return removed;
+        }
     }
 
     [TestMethod]
@@ -916,6 +1011,74 @@ public sealed class DocumentFlowChangeTests
         protected override SizeHints MeasureCore(in LayoutConstraints constraints) => _child!.Measure(constraints);
 
         protected override void ArrangeCore(in Rectangle finalRect) => _child!.Arrange(finalRect);
+    }
+
+    /// <summary>A control that builds its child again each time it is measured.</summary>
+    private sealed class ReplacingVisual : Visual
+    {
+        private Visual? _child;
+
+        protected override int ChildrenCount => _child is null ? 0 : 1;
+
+        protected override Visual GetChild(int index) => _child!;
+
+        protected override SizeHints MeasureCore(in LayoutConstraints constraints)
+        {
+            ReplaceChild(ref _child, new TextBlock("x"));
+            return _child!.Measure(constraints);
+        }
+
+        protected override void ArrangeCore(in Rectangle finalRect) => _child!.Arrange(finalRect);
+    }
+
+    /// <summary>A visual in the first row of a flow, and in the last row of another one, where it is out of the view.</summary>
+    private sealed class FlowsWithSameVisual : IDisposable
+    {
+        private readonly Grid _root;
+
+        public FlowsWithSameVisual(Visual visual, Action<DocumentFlow, DocumentFlow>? configure = null, bool isNested = false)
+        {
+            OtherFlow = CreateFlow();
+            OtherFlow.Items.Add(CreateItem(new FlowDocument().Add(visual)));
+            AddRows(OtherFlow, 39);
+
+            Flow = CreateFlow();
+            AddRows(Flow, 39);
+            var document = new FlowDocument().Add(visual);
+            if (isNested)
+            {
+                var nestedFlow = CreateFlow();
+                nestedFlow.Items.Add(CreateItem(document));
+                document = new FlowDocument().Add(nestedFlow);
+            }
+
+            Flow.Items.Add(CreateItem(document));
+            configure?.Invoke(Flow, OtherFlow);
+
+            _root = new Grid { HorizontalAlignment = Align.Stretch, VerticalAlignment = Align.Stretch }
+                .Rows(new RowDefinition { Height = GridLength.Star(1) }, new RowDefinition { Height = GridLength.Star(1) })
+                .Columns(new ColumnDefinition { Width = GridLength.Star(1) });
+            _root.Cell(OtherFlow, row: 0, column: 0);
+            App = new LayoutTestApp(_root, Width, 2 * Height);
+            _root.Cell(Flow, row: 1, column: 0);
+            App.Settle();
+        }
+
+        public DocumentFlow Flow { get; }
+
+        /// <summary>Gets the flow that shows the visual.</summary>
+        public DocumentFlow OtherFlow { get; private set; }
+
+        public LayoutTestApp App { get; }
+
+        public void RemoveOtherFlow()
+        {
+            _root.Cells.RemoveAt(0);
+            OtherFlow = null!;
+            App.Settle();
+        }
+
+        public void Dispose() => App.Dispose();
     }
 
     private sealed class FactoryBlock(Func<Visual> create, Action<Visual>? release = null) : DocumentFlowBlock
