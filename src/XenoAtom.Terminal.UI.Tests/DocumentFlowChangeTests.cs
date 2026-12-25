@@ -339,6 +339,58 @@ public sealed class DocumentFlowChangeTests
     }
 
     [TestMethod]
+    [DataRow("place")]
+    [DataRow("size")]
+    public void Update_Does_Not_Depend_On_What_A_Listener_Reads_When_It_Moves_A_Watched_Visual(string kind)
+    {
+        var visual = new VStack();
+        var binding = kind == "place" ? visual.WatchPlace() : visual.WatchSize();
+        var host = new VStack(visual);
+        var isChanging = new State<bool>(false);
+        var value = new State<int>(0);
+        var updater = new TextBlock("text").Update(_ =>
+        {
+            if (isChanging.Value)
+            {
+                if (kind == "place")
+                {
+                    host.Children.Remove(visual);
+                }
+                else
+                {
+                    visual.Children.Add(new TextBlock("child"));
+                }
+
+                value.Value = 1;
+            }
+        });
+        using var app = new LayoutTestApp(new VStack(host, updater), Width, Height);
+        var count = 0;
+        BindingManager.Current.ValueChanged += Read;
+        try
+        {
+            isChanging.Value = true;
+            app.Settle();
+        }
+        finally
+        {
+            BindingManager.Current.ValueChanged -= Read;
+        }
+
+        Assert.AreEqual(1, value.Value);
+        Assert.AreNotEqual(0, count);
+
+        void Read(Binding changed)
+        {
+            if (changed == binding)
+            {
+                count++;
+                _ = value.Value;
+            }
+        }
+    }
+
+    [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public void Hidden_Block_Has_The_Right_Styles_When_The_Flow_Scrolls_While_Its_Visual_Leaves_Its_Parent(bool isNested)

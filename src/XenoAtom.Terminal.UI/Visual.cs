@@ -2070,7 +2070,7 @@ public abstract partial class Visual : DispatcherObject, IVisualElement, ITracke
         {
             if (visual._isSizeWatched && (!bindingManager.IsLayingOut(visual) || visual.IsFirstChangeInLayout()))
             {
-                bindingManager.NotifyValueChanged(visual, SizeAccessor);
+                visual.NotifyWatchers(SizeAccessor);
             }
         }
     }
@@ -2101,7 +2101,17 @@ public abstract partial class Visual : DispatcherObject, IVisualElement, ITracke
     {
         if (_isPlaceWatched)
         {
-            BindingManager.Current.NotifyValueChanged(this, PlaceAccessor);
+            NotifyWatchers(PlaceAccessor);
+        }
+    }
+
+    private void NotifyWatchers(BindingAccessor accessor)
+    {
+        // The run that changes the visual does not depend on what a listener reads.
+        var bindingManager = BindingManager.Current;
+        using (bindingManager.SuppressReadTracking())
+        {
+            bindingManager.NotifyValueChanged(this, accessor);
         }
     }
 
