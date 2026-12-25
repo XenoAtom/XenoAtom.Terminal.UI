@@ -993,6 +993,45 @@ public sealed class CommandPaletteTests
     }
 
     [TestMethod]
+    public void CommandPalette_Enter_Runs_A_Command_Of_The_Query_That_Was_Just_Set()
+    {
+        var invoked = "";
+        var palette = new CommandPalette();
+        using var app = OpenPalette(palette, isInWindow: true, CreateCommand("Hello", _ => invoked += "Hello"), CreateCommand("Other", _ => invoked += "Other"));
+
+        palette.QueryText = "Other";
+        app.SendKey(TerminalKey.Enter);
+        Assert.AreEqual("Other", invoked);
+    }
+
+    [TestMethod]
+    [DataRow("hidden")]
+    [DataRow("disabled")]
+    [DataRow("removed")]
+    public void CommandPalette_Enter_Does_Not_Run_A_Command_That_Was_Just_Taken_Away(string kind)
+    {
+        var invoked = "";
+        var isAvailable = new State<bool>(true);
+        var palette = new CommandPalette();
+        var hello = CreateCommand(
+            "Hello",
+            _ => invoked += "Hello",
+            isVisible: kind == "hidden" ? _ => isAvailable.Value : null,
+            canExecute: kind == "disabled" ? _ => isAvailable.Value : null);
+        using var app = OpenPalette(palette, isInWindow: true, hello, CreateCommand("Other", _ => invoked += "Other"));
+
+        isAvailable.Value = false;
+        if (kind == "removed")
+        {
+            app.App.GlobalCommands.Remove(hello);
+        }
+
+        // It must not run the next command either, which was not the selected one.
+        app.SendKey(TerminalKey.Enter);
+        Assert.AreEqual("", invoked);
+    }
+
+    [TestMethod]
     public void CommandPalette_Keeps_The_Selected_Command_When_Another_One_Is_Hidden()
     {
         var invoked = "";

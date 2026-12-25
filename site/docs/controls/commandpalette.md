@@ -54,7 +54,8 @@ When open:
 
 - Type to search
 - `Show()` clears the previous search by default
-- Press Enter to execute the currently highlighted result (the first match by default)
+- Press Enter to execute the currently highlighted result (the first match by default), unless its command is no longer visible or
+  enabled at that moment
 - Use Up/Down to navigate results
 - Press Down from the search box to move directly to the next result
 - Resize or drag the palette window with the mouse

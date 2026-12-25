@@ -233,6 +233,9 @@ public sealed partial class CommandPalette : Visual
         // An update that sets the query must not depend on the search box and the results, which this changes.
         using var _ = BindingManager.Current.SuppressReadTracking();
         SyncSearchBoxFromQueryText(value ?? string.Empty);
+
+        // The search box announces the text only once it is laid out.
+        RefreshResults();
     }
 
     private void ResetResults()
@@ -616,14 +619,22 @@ public sealed partial class CommandPalette : Visual
             return;
         }
 
-        var item = _results.Items[index];
-        if (!item.IsEnabled)
+        // The app can have changed since the last layout. Only a command that the palette still shows can run.
+        var command = _results.Items[index].Command;
+        RefreshResults();
+        foreach (var item in _results.Items)
         {
-            return;
-        }
+            if (ReferenceEquals(item.Command, command))
+            {
+                if (item.IsEnabled)
+                {
+                    command.Execute(item.Target);
+                    Close();
+                }
 
-        item.Command.Execute(item.Target);
-        Close();
+                return;
+            }
+        }
     }
 
     private void OnPaletteKeyDown(KeyEventArgs e, bool fromSearch)

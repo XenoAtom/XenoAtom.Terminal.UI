@@ -188,6 +188,8 @@ While open:
 
 - `Tab` stays within the palette (search box ↔ results list)
 - `Enter` in the search box executes the currently highlighted result
+- the results are computed again before a command is executed: a command that is no longer visible or enabled is not executed, and
+  no other command takes its place
 - `Down` in the search box moves focus into the results and advances from the default highlighted first item
 - global commands that conflict should not execute (palette should capture key events)
 
@@ -275,6 +277,7 @@ While the palette is open:
   - opening focuses the search box
   - tab cycles within the palette
   - enter executes + closes
+  - enter does not execute a command that was just hidden or disabled
 
 ---
 
