@@ -33,6 +33,98 @@ public sealed class ContentSwitcherTests
         Assert.AreEqual(new Rectangle(0, 0, 7, 2), second.Bounds);
     }
 
+    [TestMethod]
+    public void Exit_Gesture_Stops_The_App_When_A_Page_Selected_Later_Has_The_Focus()
+    {
+        var button = new Button("page 1");
+        var switcher = new ContentSwitcher(new TextBlock("page 0"), button);
+
+        using var driver = new TerminalAppTestDriver(switcher);
+        driver.Tick();
+        switcher.SelectedIndex = 1;
+        driver.App.Focus(button);
+        driver.Tick();
+        Assert.AreSame(button, driver.App.FocusedElement);
+
+        driver.Backend.PushEvent(new TerminalKeyEvent { Key = TerminalKey.Unknown, Char = TerminalChar.CtrlQ, Modifiers = TerminalModifiers.Ctrl });
+        driver.Tick();
+
+        Assert.IsTrue(driver.App.IsStopRequested);
+    }
+
+    [TestMethod]
+    public void Pages_Enter_And_Leave_The_App_With_The_Switcher()
+    {
+        var nested = new TextBlock("nested");
+        var pages = new Visual[] { new TextBlock("page 0"), new Border(nested), new TextBlock("page 2") };
+        var switcher = new ContentSwitcher(pages);
+        var root = new VStack(switcher);
+
+        using (var driver = new TerminalAppTestDriver(root))
+        {
+            driver.Tick();
+            AssertApp(driver.App);
+
+            // Every page that was shown leaves as well, not only the current one.
+            switcher.SelectedIndex = 1;
+            driver.Tick();
+            root.Children.Remove(switcher);
+            AssertApp(null);
+
+            root.Children.Add(switcher);
+            driver.Tick();
+            AssertApp(driver.App);
+        }
+
+        AssertApp(null);
+
+        void AssertApp(TerminalApp? expected)
+        {
+            foreach (var visual in (Visual[])[.. pages, nested])
+            {
+                Assert.AreSame(expected, visual.App);
+            }
+        }
+    }
+
+    [TestMethod]
+    public void Page_Selected_Later_Shows_The_Changes_Of_A_Bound_Value()
+    {
+        var text = new State<string>("before");
+        var switcher = new ContentSwitcher(new TextBlock("page 0"), new TextBlock(() => text.Value));
+
+        using var app = new LayoutTestApp(switcher);
+        switcher.SelectedIndex = 1;
+        app.Settle();
+        Assert.AreEqual("before", app.Row(0));
+
+        text.Value = "after";
+        app.Settle();
+        Assert.AreEqual("after", app.Row(0));
+    }
+
+    [TestMethod]
+    public void Switcher_With_A_Hidden_Page_Read_By_Another_App_Is_Refused_Before_Anything_Changes()
+    {
+        var shared = new TextBlock("shared");
+        var page = new TextBlock("page 0");
+        var switcher = new ContentSwitcher(page, shared);
+        using var app = new LayoutTestApp(new TextBlock(() => shared.Text!));
+
+        TestThreads.Run(() =>
+        {
+            var host = new VStack();
+            using var next = new LayoutTestApp(host);
+
+            Assert.Throws<InvalidOperationException>(() => host.Children.Add(switcher));
+
+            Assert.IsEmpty(host.Children);
+            Assert.IsNull(switcher.Parent);
+            Assert.IsNull(switcher.App);
+            Assert.IsNull(page.App);
+        });
+    }
+
     private sealed class CountingVisual : Visual
     {
         private readonly Size _desired;

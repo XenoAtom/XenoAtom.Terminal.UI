@@ -51,6 +51,11 @@ public sealed partial class ContentSwitcher : Panel
     protected override Visual GetChild(int index)
         => index == 0 && TryGetActiveChild(out var child) ? child : throw new ArgumentOutOfRangeException(nameof(index));
 
+    // The hidden pages belong to the app as well: nothing attaches them when they are selected.
+    internal override int AttachedChildrenCount => Children.Count;
+
+    internal override Visual GetAttachedChild(int index) => Children[index];
+
     /// <inheritdoc />
     protected override SizeHints MeasureCore(in LayoutConstraints constraints)
     {
