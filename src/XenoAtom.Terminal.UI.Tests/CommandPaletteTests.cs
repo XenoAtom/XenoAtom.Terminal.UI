@@ -1032,6 +1032,52 @@ public sealed class CommandPaletteTests
     }
 
     [TestMethod]
+    [DataRow("disabled")]
+    [DataRow("removed")]
+    [DataRow("not found")]
+    [DataRow("closed")]
+    public void CommandPalette_Enter_Does_Not_Run_A_Command_That_A_Predicate_Takes_Away(string kind)
+    {
+        var invoked = "";
+        var isAvailable = true;
+        var isChanging = false;
+        var palette = new CommandPalette();
+        LayoutTestApp? app = null;
+        var hello = CreateCommand("Hello", _ => invoked += "Hello", canExecute: _ => isAvailable);
+        var other = CreateCommand("Other", _ => invoked += "Other", isVisible: _ =>
+        {
+            if (isChanging)
+            {
+                isChanging = false;
+                switch (kind)
+                {
+                    case "disabled":
+                        isAvailable = false;
+                        break;
+                    case "removed":
+                        app!.App.GlobalCommands.Remove(hello);
+                        break;
+                    case "not found":
+                        palette.QueryText = "Other";
+                        break;
+                    case "closed":
+                        palette.Close();
+                        break;
+                }
+            }
+
+            return true;
+        });
+        using (app = OpenPalette(palette, isInWindow: true, hello, other))
+        {
+            isChanging = true;
+            app.SendKey(TerminalKey.Enter);
+            Assert.IsFalse(isChanging);
+            Assert.AreEqual("", invoked);
+        }
+    }
+
+    [TestMethod]
     public void CommandPalette_Keeps_The_Selected_Command_When_Another_One_Is_Hidden()
     {
         var invoked = "";

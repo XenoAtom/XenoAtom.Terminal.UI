@@ -244,12 +244,13 @@ public sealed partial class CommandPalette : Visual
         _resultsInvalidated.Raise();
     }
 
-    private void RefreshResults()
+    /// <returns><see langword="false"/> when the palette is not open.</returns>
+    private bool RefreshResults()
     {
         var app = App ?? _hostDialog?.App;
         if (app is null)
         {
-            return;
+            return false;
         }
 
         var focus = _focusContext;
@@ -266,6 +267,7 @@ public sealed partial class CommandPalette : Visual
         using var _ = BindingManager.Current.SuppressReadTracking();
         ShowMatches(keepsSelection: string.Equals(query, _lastQuery, StringComparison.Ordinal));
         _lastQuery = query;
+        return true;
     }
 
     private void ApplyStyle(CommandPaletteStyle style)
@@ -619,9 +621,14 @@ public sealed partial class CommandPalette : Visual
             return;
         }
 
-        // The app can have changed since the last layout. Only a command that the palette still shows can run.
+        // The app can have changed since the last layout, and a predicate can change it once more while the results are computed.
+        // Only a command that the palette shows after that can run.
         var command = _results.Items[index].Command;
-        RefreshResults();
+        if (!RefreshResults() || !RefreshResults())
+        {
+            return;
+        }
+
         foreach (var item in _results.Items)
         {
             if (ReferenceEquals(item.Command, command))
