@@ -59,6 +59,9 @@ public sealed partial class TreeNode : IVisualElement, ITrackedElement
 
     ITrackedElement? ITrackedElement.Container => Parent ?? (ITrackedElement?)_owner;
 
+    // The tree has the headers of all its nodes, so that there is no need to look at every node above this one.
+    TerminalApp? ITrackedElement.ContainerApp => Header.App;
+
     bool ITrackedElement.HasParts => Children.HasItems;
 
     /// <summary>

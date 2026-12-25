@@ -313,7 +313,9 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
     // Before anything changes: a list that belongs to another thread stays as it was.
     private void VerifyCanChange()
     {
-        BindingManager.VerifyWriteAccess(_owner, _accessor);
+        // A part of a control, such as a menu item, has no thread itself. Its items belong to that of the app that shows the control.
+        var threadOwner = _owner as Threading.DispatcherObject ?? (_owner as ITrackedElement)?.ContainerApp;
+        BindingManager.VerifyWriteAccess(_owner, _accessor, threadOwner);
     }
 
     private void EndChange()

@@ -94,6 +94,8 @@ another. Once owned, reading or writing it from another thread throws an `Invali
 > [!NOTE]
 > Bindable properties on plain objects (types that do not derive from `DispatcherObject`) carry no thread affinity and are not checked.
 > Derive your view models from `DispatcherObject`, or use `State<T>`, to get thread checks.
+> The lists of a part of a control, such as `TreeNode.Children` or `MenuItem.Items`, are checked: while an app shows the control,
+> only the app's thread can change them.
 
 Use the app's dispatcher when background work needs to publish results to the UI:
 

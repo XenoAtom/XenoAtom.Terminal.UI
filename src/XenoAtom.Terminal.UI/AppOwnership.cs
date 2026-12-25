@@ -82,10 +82,10 @@ internal sealed class AppOwnership(TerminalApp app)
     }
 
     /// <summary>
-    /// Gets the object that is about to hold a part, when a visual depends on this part or can depend on one inside it.
+    /// Gets the control that is about to hold a part, when a visual depends on this part or can depend on one inside it.
     /// </summary>
-    public DispatcherObject? FindOwnerOfPart(ITrackedElement? container, ITrackedElement part)
-        => _parts.Count != 0 && (part.HasParts || _parts.ContainsKey(part)) ? container.FindNearest<DispatcherObject>() : null;
+    public Visual? FindOwnerOfPart(ITrackedElement? container, ITrackedElement part)
+        => _parts.Count != 0 && (part.HasParts || _parts.ContainsKey(part)) ? container.FindNearest<Visual>() : null;
 
     /// <summary>
     /// Keeps an object that can hold a part that a visual depends on. <see cref="TryRelease"/> finds out whether it does.

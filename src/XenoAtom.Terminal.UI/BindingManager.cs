@@ -729,14 +729,21 @@ public sealed class BindingManager
         ValueChanged?.Invoke(binding);
     }
 
+    // Only DispatcherObject owners carry a thread affinity (see DispatcherObject). Plain owners cannot be checked:
+    // with one dispatcher per thread there is no way to know which app, if any, observes them.
     internal static void VerifyWriteAccess(object owner, BindingAccessor accessor)
+        => VerifyWriteAccess(owner, accessor, owner as Threading.DispatcherObject);
+
+    /// <summary>
+    /// Checks that the calling thread may change a value that belongs to the thread of an object.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The object belongs to another thread.</exception>
+    internal static void VerifyWriteAccess(object owner, BindingAccessor accessor, Threading.DispatcherObject? threadOwner)
     {
         ArgumentNullException.ThrowIfNull(owner);
         ArgumentNullException.ThrowIfNull(accessor);
 
-        // Only DispatcherObject owners carry a thread affinity (see DispatcherObject). Plain owners cannot be checked:
-        // with one dispatcher per thread there is no way to know which app, if any, observes them.
-        if (owner is Threading.DispatcherObject dispatcherObject && !dispatcherObject.CheckAccess())
+        if (threadOwner is not null && !threadOwner.CheckAccess())
         {
             throw new InvalidOperationException(
                 $"Invalid thread access for bindable update `{DiagnosticText.Describe(new Binding(owner, accessor))}`. " +

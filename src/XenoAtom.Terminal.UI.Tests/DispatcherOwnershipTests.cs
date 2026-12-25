@@ -744,6 +744,69 @@ public sealed class DispatcherOwnershipTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void ItemsOfAMenuInAnApp_AreChangedByTheThreadOfTheAppOnly(bool isSubmenu)
+    {
+        var item = new MenuItem("item") { Items = { new MenuItem("first") } };
+        var menu = isSubmenu ? new MenuItem("menu") { Items = { item } } : item;
+        var bar = new MenuBar { Items = { menu } };
+        var root = new VStack(new TextBlock(() => $"{item.Items.Count}"), bar);
+        using var app = new LayoutTestApp(root);
+
+        TestThreads.Run(() =>
+        {
+            Assert.Throws<InvalidOperationException>(() => item.Items.Add(new MenuItem("second")));
+            Assert.Throws<InvalidOperationException>(() => item.Items.AddRange(new MenuItem("second"), new MenuItem("third")));
+            Assert.Throws<InvalidOperationException>(() => item.Items.RemoveAt(0));
+            Assert.Throws<InvalidOperationException>(() => item.Items.Clear());
+        });
+        Assert.HasCount(1, item.Items);
+
+        item.Items.Add(new MenuItem("second"));
+        app.Settle();
+        Assert.AreEqual("2", app.Row(0));
+    }
+
+    [TestMethod]
+    public void ChildrenOfANodeInAnApp_AreChangedByTheThreadOfTheAppOnly()
+    {
+        var node = new TreeNode("node");
+        using var app = new LayoutTestApp(new TreeView { Roots = { new TreeNode("root") { Children = { node } } } });
+
+        TestThreads.Run(() => Assert.Throws<InvalidOperationException>(() => node.Children.Add(new TreeNode("child"))));
+        Assert.IsEmpty(node.Children);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void ObjectWithAListOfParts_IsNotKeptForThem(bool isRefused)
+    {
+        var node = new TreeNode("node");
+        var state = new State<int>(0);
+        using var app = new LayoutTestApp(new TextBlock(() => $"{node.IsExpanded}"));
+        var list = new BindableList<TreeNode>(state, "Nodes", onAdding: _ =>
+        {
+            if (isRefused)
+            {
+                throw new OperationCanceledException();
+            }
+        });
+
+        if (isRefused)
+        {
+            Assert.Throws<OperationCanceledException>(() => list.Add(node));
+        }
+        else
+        {
+            list.Add(node);
+        }
+
+        TestThreads.Run(() => Assert.IsTrue(state.CheckAccess()));
+    }
+
+    [TestMethod]
     public void PartReadByTheApp_CanBeInAListOfAnyObject()
     {
         var node = new TreeNode("node");
