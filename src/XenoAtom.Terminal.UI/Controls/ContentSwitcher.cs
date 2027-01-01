@@ -14,12 +14,17 @@ namespace XenoAtom.Terminal.UI.Controls;
 /// </summary>
 public sealed partial class ContentSwitcher : Panel
 {
+    // The page attached to the app. A change to Children can replace it without changing SelectedIndex.
+    private Visual? _active;
+
     /// <summary>
     /// Initializes a new instance of the <see cref="ContentSwitcher"/> class.
     /// </summary>
     public ContentSwitcher()
     {
         this.SelectedIndex(0);
+        Children.VerifyShift = VerifyPageShift;
+        Children.ItemsChanged = UpdateActivePage;
     }
 
     /// <summary>
@@ -36,8 +41,9 @@ public sealed partial class ContentSwitcher : Panel
     }
 
     /// <summary>
-    /// Gets or sets the index of the active child.
+    /// Gets or sets the index of the active child. Only the active page is attached to the running app.
     /// </summary>
+    /// <exception cref="InvalidOperationException">The new page belongs to an app on another thread.</exception>
     [Bindable]
     public partial int SelectedIndex { get; set; }
 
@@ -71,31 +77,102 @@ public sealed partial class ContentSwitcher : Panel
         child.Arrange(finalRect);
     }
 
-    private bool TryGetActiveChild([NotNullWhen(true)] out Visual? child)
+    private Visual? GetPage(int index)
     {
         var count = Children.Count;
-        if (count == 0)
-        {
-            child = null;
-            return false;
-        }
-
-        var index = Math.Clamp(SelectedIndex, 0, count - 1);
-        child = Children[index];
-        return true;
+        return count == 0 ? null : Children[Math.Clamp(index, 0, count - 1)];
     }
 
-    partial void OnSelectedIndexChanged(int value)
+    private bool TryGetActiveChild([NotNullWhen(true)] out Visual? child)
+        => (child = GetPage(SelectedIndex)) is not null;
+
+    internal override bool AttachChildrenImmediately => false;
+
+    /// <inheritdoc />
+    protected override void OnAttachedToApp(TerminalApp app) => _active = GetPage(SelectedIndex);
+
+    /// <inheritdoc />
+    protected override void OnDetachedFromApp(TerminalApp app) => _active = null;
+
+    // Map the selected slot back to the original list so a failed access check leaves it intact.
+    private void VerifyPageShift(int removeAt, int removeCount, int insertAt)
     {
-        // Moving focus must not make a computed SelectedIndex depend on the focus flags it changes.
-        using var _ = BindingManager.Current.SuppressReadTracking();
-        if (App is not { } app || !HasFocusWithin || !TryGetActiveChild(out var active))
+        if (App is null)
         {
             return;
         }
 
-        // Different indices can clamp to the same page. Keep its current focus in that case.
-        if (active.HasFocus || active.HasFocusWithin)
+        using var _ = BindingManager.Current.SuppressReadTracking();
+        var count = Children.Count - removeCount + (insertAt >= 0 ? 1 : 0);
+        if (count == 0)
+        {
+            return;
+        }
+
+        var index = Math.Clamp(SelectedIndex, 0, count - 1);
+        if (index == insertAt)
+        {
+            // A new child is checked by AttachChild. Only a move reuses an existing child.
+            if (removeCount != 0)
+            {
+                VerifyPage(Children[removeAt]);
+            }
+            return;
+        }
+
+        // Undo the insertion first, then the removal.
+        if (insertAt >= 0 && index > insertAt)
+        {
+            index--;
+        }
+
+        VerifyPage(Children[index < removeAt ? index : index + removeCount]);
+    }
+
+    private void VerifyPage(Visual? page)
+    {
+        if (!ReferenceEquals(page, _active))
+        {
+            page?.VerifyAccessOfTree();
+        }
+    }
+
+    partial void OnSelectedIndexChanging(ref int value)
+    {
+        if (App is not null)
+        {
+            // Refuse the change before the generated setter writes the index or we detach the old page.
+            using var _ = BindingManager.Current.SuppressReadTracking();
+            VerifyPage(GetPage(value));
+        }
+    }
+
+    partial void OnSelectedIndexChanged(int value) => UpdateActivePage();
+
+    private void UpdateActivePage()
+    {
+        if (App is not { } app)
+        {
+            return;
+        }
+
+        // Moving focus must not make a computed SelectedIndex depend on the focus flags it changes.
+        using var _ = BindingManager.Current.SuppressReadTracking();
+        var active = GetPage(SelectedIndex);
+        if (ReferenceEquals(active, _active))
+        {
+            return;
+        }
+
+        var moveFocus = HasFocusWithin;
+        if (_active?.App is not null)
+        {
+            _active.DetachFromApp();
+        }
+
+        _active = active;
+        active?.AttachToApp(app);
+        if (!moveFocus || active is null)
         {
             return;
         }

@@ -48,7 +48,7 @@ See also:
 
 ## Core concepts
 
-- [Visual Tree](visual-tree.md) (Visuals, fluent API, switching pages with `ContentSwitcher`, dynamic composition)
+- [Visual Tree](visual-tree.md) (Visuals, fluent API, page lifetime and focus in `ContentSwitcher`, dynamic composition)
 - [Binding](binding.md) (`State<T>`, pure-read bindable properties, push bindings, computed visual configuration)
 - [Data Templating](data-templating.md) (DataTemplates, DataPresenter<T>, item templates)
 - [Culture](culture.md) (culture-aware value formatting)

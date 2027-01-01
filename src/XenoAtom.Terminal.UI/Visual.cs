@@ -453,11 +453,14 @@ public abstract partial class Visual : DispatcherObject, IVisualElement, ITracke
         AttachVerifiedChild(child);
     }
 
+    // A ContentSwitcher parents every page but connects only the selected page to the app.
+    internal virtual bool AttachChildrenImmediately => true;
+
     private void AttachVerifiedChild(Visual child)
     {
         child.Parent = this;
 
-        if (App is not null)
+        if (App is not null && AttachChildrenImmediately)
         {
             child.AttachToApp(App);
         }
