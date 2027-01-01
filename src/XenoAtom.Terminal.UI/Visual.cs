@@ -438,11 +438,6 @@ public abstract partial class Visual : DispatcherObject, IVisualElement, ITracke
 
     internal Visual GetArrangedChild(int index) => GetChild(index);
 
-    // The children that enter and leave an app with this visual: also those that a control does not show, and leaves out of ChildrenCount.
-    internal virtual int AttachedChildrenCount => ChildrenCount;
-
-    internal virtual Visual GetAttachedChild(int index) => GetChild(index);
-
     /// <summary>
     /// Attaches a child visual to this instance and connects it to the application if already attached.
     /// </summary>
@@ -458,11 +453,14 @@ public abstract partial class Visual : DispatcherObject, IVisualElement, ITracke
         AttachVerifiedChild(child);
     }
 
+    // A ContentSwitcher parents every page but connects only the selected page to the app.
+    internal virtual bool AttachChildrenImmediately => true;
+
     private void AttachVerifiedChild(Visual child)
     {
         child.Parent = this;
 
-        if (App is not null)
+        if (App is not null && AttachChildrenImmediately)
         {
             child.AttachToApp(App);
         }
@@ -909,9 +907,9 @@ public abstract partial class Visual : DispatcherObject, IVisualElement, ITracke
         static void Verify(Visual visual)
         {
             visual.VerifyAccess();
-            for (var i = 0; i < visual.AttachedChildrenCount; i++)
+            for (var i = 0; i < visual.ChildrenCount; i++)
             {
-                Verify(visual.GetAttachedChild(i));
+                Verify(visual.GetChild(i));
             }
         }
     }
@@ -966,9 +964,9 @@ public abstract partial class Visual : DispatcherObject, IVisualElement, ITracke
                 app.RegisterGraphicsRenderableVisual(this, graphics);
             }
 
-            for (var i = 0; i < AttachedChildrenCount; i++)
+            for (var i = 0; i < ChildrenCount; i++)
             {
-                var child = GetAttachedChild(i);
+                var child = GetChild(i);
                 if (child.App is null)
                 {
                     child.AttachToApp(app);
@@ -1066,9 +1064,9 @@ public abstract partial class Visual : DispatcherObject, IVisualElement, ITracke
                 app.ClearSelectionOwnerIfMatches(this);
             }
 
-            for (var i = 0; i < AttachedChildrenCount; i++)
+            for (var i = 0; i < ChildrenCount; i++)
             {
-                var child = GetAttachedChild(i);
+                var child = GetChild(i);
                 if (child.App is not null)
                 {
                     child.DetachFromApp();

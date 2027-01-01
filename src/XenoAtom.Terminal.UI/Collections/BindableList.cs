@@ -60,6 +60,11 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
 
     internal BindingAccessor Accessor => _accessor;
 
+    // A move removes a range of one and inserts it elsewhere. Unlike the per-item callbacks,
+    // these let a control check the resulting order before a shift and react once it is final.
+    internal Action<int, int, int>? VerifyShift { get; set; }
+    internal Action? ItemsChanged { get; set; }
+
     /// <summary>
     /// Gets a monotonically increasing version number that changes whenever the list is mutated.
     /// </summary>
@@ -214,6 +219,7 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
         ArgumentOutOfRangeException.ThrowIfGreaterThan(index, _items.Count);
 
         VerifyCanChange();
+        VerifyShift?.Invoke(0, 0, index);
         AttachItem(item);
         _items.Insert(index, item);
         EndChange();
@@ -237,6 +243,7 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
     {
         var item = _items[index];
         VerifyCanChange();
+        VerifyShift?.Invoke(index, 1, -1);
         DetachItem(item);
         _items.RemoveAt(index);
         EndChange();
@@ -263,6 +270,7 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
         }
 
         VerifyCanChange();
+        VerifyShift?.Invoke(index, count, -1);
         DetachItems(index, count);
 
         _items.RemoveRange(index, count);
@@ -288,6 +296,7 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(newIndex, _items.Count);
 
         VerifyCanChange();
+        VerifyShift?.Invoke(oldIndex, 1, newIndex);
         var item = _items[oldIndex];
         _items.RemoveAt(oldIndex);
         _items.Insert(newIndex, item);
@@ -312,6 +321,7 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
             _version++;
         }
         _touchedDuringInitialization = false;
+        ItemsChanged?.Invoke();
     }
 
     // Before anything changes: a list that belongs to another thread stays as it was.
@@ -329,6 +339,7 @@ public class BindableList<T> : IList<T>, IReadOnlyList<T>, IDynamicUpdateResetta
             _version++;
         }
 
+        ItemsChanged?.Invoke();
         BindingManager.Current.NotifyListChanged(_owner, _accessor);
     }
 
