@@ -14,8 +14,6 @@ namespace XenoAtom.Terminal.UI.Controls;
 /// </summary>
 public sealed partial class ContentSwitcher : Panel
 {
-    private Visual? _active;
-
     /// <summary>
     /// Initializes a new instance of the <see cref="ContentSwitcher"/> class.
     /// </summary>
@@ -94,43 +92,22 @@ public sealed partial class ContentSwitcher : Panel
 
     partial void OnSelectedIndexChanged(int value)
     {
-        var count = Children.Count;
-        var app = App;
-
-        var newActive = count == 0 ? null : Children[Math.Clamp(value, 0, count - 1)];
-        if (ReferenceEquals(_active, newActive))
+        // Moving focus must not make a computed SelectedIndex depend on the focus flags it changes.
+        using var _ = BindingManager.Current.SuppressReadTracking();
+        if (App is not { } app || !HasFocusWithin || !TryGetActiveChild(out var active))
         {
             return;
         }
 
-        var oldActive = _active;
-        _active = newActive;
-
-        if (app is null)
+        // Different indices can clamp to the same page. Keep its current focus in that case.
+        if (active.HasFocus || active.HasFocusWithin)
         {
             return;
         }
 
-        if (oldActive is not null && oldActive.HasFocusWithin)
-        {
-            var focusCandidate = newActive?.Focusable == true
-                ? newActive
-                : newActive?.EnumerateVisualsDepthFirst().FirstOrDefault(v => v.Focusable && v.IsVisible && v.IsEnabled);
-
-            app.Focus(focusCandidate);
-        }
-    }
-
-    private static bool IsDescendantOf(Visual visual, Visual ancestor)
-    {
-        for (var v = visual; v is not null; v = v.Parent)
-        {
-            if (ReferenceEquals(v, ancestor))
-            {
-                return true;
-            }
-        }
-
-        return false;
+        var focusCandidate = active.Focusable
+            ? active
+            : active.EnumerateVisualsDepthFirst().FirstOrDefault(v => v.Focusable && v.IsVisible && v.IsEnabled);
+        app.Focus(focusCandidate);
     }
 }

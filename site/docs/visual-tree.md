@@ -96,7 +96,7 @@ XenoAtom.Terminal.UI supports retained-mode UI with optional computed subtrees:
 
 - Use containers and child properties for retained visuals.
 - Use `ComputedVisual` to build dynamic parts driven by state/bindings.
-- Use `ContentSwitcher` when you want to switch between a set of pre-built visuals.
+- Use `ContentSwitcher` to switch between pre-built visuals. If the current page or one of its descendants has keyboard focus, changing `SelectedIndex` to another page moves focus to that page or its first focusable descendant. Focus outside the switcher stays where it is.
 
 When a binding changes, the framework re-runs only the required parts of:
 
